@@ -1,0 +1,53 @@
+Customer Message,Expected Intent,Predicted Intent,Expected Category,Predicted Category,Decision Margin,Intent Correct,Category Correct
+I want to modify my profile details.,edit_account,edit_account,ACCOUNT,ACCOUNT,2.4467987265613753,True,True
+Please remove my existing user account.,delete_account,delete_account,ACCOUNT,ACCOUNT,1.2909363402732281,True,True
+How do I register for a new account?,create_account,create_account,ACCOUNT,ACCOUNT,2.4879962710984453,True,True
+I cannot access my account because I forgot my login password.,recover_password,recover_password,ACCOUNT,ACCOUNT,1.79517712545942,True,True
+I would like to move to a premium account.,switch_account,delete_account,ACCOUNT,ACCOUNT,0.06449619036170406,False,True
+The website is not allowing me to sign up.,registration_problems,registration_problems,ACCOUNT,ACCOUNT,0.773459511370683,True,True
+I placed an order by mistake and want it cancelled.,cancel_order,place_order,ORDER,ORDER,0.09734652319385573,False,True
+Can you update the quantity in my purchase?,change_order,edit_account,ORDER,ACCOUNT,0.3039004508216474,False,False
+I would like to purchase this product.,place_order,place_order,ORDER,ORDER,1.793410794944439,True,True
+Where is my parcel currently located?,track_order,track_order,ORDER,ORDER,0.11133125655884768,True,True
+How many days will shipping normally take?,delivery_period,delivery_period,DELIVERY,DELIVERY,0.005368726618194208,True,True
+What delivery methods are available?,delivery_options,delivery_options,DELIVERY,DELIVERY,2.227277172667037,True,True
+Please send my package to a different location.,change_shipping_address,review,SHIPPING,FEEDBACK,0.14178570133429258,False,False
+Where can I enter my address for future deliveries?,set_up_shipping_address,set_up_shipping_address,SHIPPING,SHIPPING,1.3762078408434317,True,True
+Which online payment methods can I use?,check_payment_methods,check_payment_methods,PAYMENT,PAYMENT,0.8248257591647652,True,True
+My card transaction keeps getting declined.,payment_issue,get_invoice,PAYMENT,INVOICE,0.10988849111050003,False,False
+Please send the billing document for my recent purchase.,get_invoice,get_invoice,INVOICE,INVOICE,0.5250398085642131,True,True
+I need to verify the amount shown on my bill.,check_invoice,check_invoice,INVOICE,INVOICE,0.3081380736291769,True,True
+How long will it take for my refund to arrive?,track_refund,delivery_period,REFUND,DELIVERY,0.5614061106656956,False,False
+I would like to request my money back.,get_refund,get_refund,REFUND,REFUND,1.3114028771389716,True,True
+What conditions must I meet to receive a refund?,check_refund_policy,get_refund,REFUND,REFUND,1.6517593502393055,False,True
+Is there a way to talk to a real person?,contact_human_agent,contact_human_agent,CONTACT,CONTACT,1.429435918518333,True,True
+When is your customer care team available?,contact_customer_service,contact_customer_service,CONTACT,CONTACT,1.131708554221905,True,True
+I want to report a disappointing experience.,complaint,registration_problems,FEEDBACK,ACCOUNT,0.07492792828200634,False,False
+Where can I leave feedback about your product?,review,review,FEEDBACK,FEEDBACK,2.8766627121147312,True,True
+Please stop sending me promotional emails.,newsletter_subscription,review,SUBSCRIPTION,FEEDBACK,0.5783643656712355,False,False
+My account information is outdated. Can I change it?,edit_account,edit_account,ACCOUNT,ACCOUNT,1.0868236606527084,True,True
+I no longer need this account. How can I close it?,delete_account,delete_account,ACCOUNT,ACCOUNT,1.664179611666075,True,True
+I need help creating my first customer profile.,create_account,contact_customer_service,ACCOUNT,CONTACT,0.2591684382921038,False,False
+The password reset process is not working.,recover_password,recover_password,ACCOUNT,ACCOUNT,1.7708316130941941,True,True
+Can I change my current membership plan?,switch_account,change_shipping_address,ACCOUNT,SHIPPING,0.2644523227350144,False,False
+The registration form gives me an error.,registration_problems,registration_problems,ACCOUNT,ACCOUNT,2.425294816247132,True,True
+I accidentally ordered the wrong item. Can you cancel it?,cancel_order,cancel_order,ORDER,ORDER,0.6706051655427193,True,True
+Can I modify the product I already purchased?,change_order,edit_account,ORDER,ACCOUNT,0.15041456420903276,False,False
+How do I complete a purchase on your website?,place_order,place_order,ORDER,ORDER,0.8310280303706628,True,True
+The tracking page has not updated my parcel status.,track_order,track_refund,ORDER,REFUND,0.7516824814526162,False,False
+When should I expect the delivery at my doorstep?,delivery_period,delivery_period,DELIVERY,DELIVERY,1.0779213307105828,True,True
+Do you offer express or standard shipping?,delivery_options,delivery_options,DELIVERY,DELIVERY,0.5107517524971368,True,True
+My delivery needs to go to my office instead.,change_shipping_address,delivery_options,SHIPPING,DELIVERY,0.4036671476348128,False,False
+How do I save a delivery address to my profile?,set_up_shipping_address,set_up_shipping_address,SHIPPING,SHIPPING,0.14853476981746583,True,True
+Do you support mobile wallet payments?,check_payment_methods,payment_issue,PAYMENT,PAYMENT,0.9834546721582015,False,True
+I was charged twice for the same transaction.,payment_issue,check_cancellation_fee,PAYMENT,CANCEL,0.3615370981186987,False,False
+Could you email me the receipt for my order?,get_invoice,place_order,INVOICE,ORDER,0.5239740347504953,False,False
+There is an incorrect charge on my invoice.,check_invoice,check_cancellation_fee,INVOICE,CANCEL,0.4205255576354756,False,False
+Has my returned item's refund been processed?,track_refund,track_refund,REFUND,REFUND,0.49477434794514674,True,True
+The product did not meet my expectations. I want a refund.,get_refund,track_refund,REFUND,REFUND,0.29922574190861473,False,True
+Are shipping charges included in your refund policy?,check_refund_policy,check_refund_policy,REFUND,REFUND,1.1109278639925289,True,True
+I need to speak with someone from your support department.,contact_human_agent,contact_human_agent,CONTACT,CONTACT,0.5508712515691547,True,True
+What time does your helpdesk close?,contact_customer_service,delete_account,CONTACT,ACCOUNT,0.4821251890347312,False,False
+I received damaged goods and want to file a complaint.,complaint,complaint,FEEDBACK,FEEDBACK,1.5409001021468165,True,True
+How can I submit a product rating?,review,review,FEEDBACK,FEEDBACK,0.11221919339150543,True,True
+I want to unsubscribe from your marketing newsletter.,newsletter_subscription,newsletter_subscription,SUBSCRIPTION,SUBSCRIPTION,2.3905052618280513,True,True

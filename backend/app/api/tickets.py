@@ -121,7 +121,9 @@ def create_ticket(
 
         # Automatic priority assignment
         priority=predicted_priority,
-        
+
+        needs_review=prediction["needs_review"],
+
         customer_id=customer_id
     )
 

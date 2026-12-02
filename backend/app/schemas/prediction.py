@@ -29,3 +29,5 @@ class PredictionResponse(BaseModel):
     predicted_category: str
 
     decision_margin: float | None
+
+    needs_review: bool

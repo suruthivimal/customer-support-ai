@@ -16,7 +16,7 @@ import numpy as np
 from functools import lru_cache
 from pathlib import Path
 
-
+REVIEW_MARGIN_THRESHOLD = 0.75
 # --------------------------------------------------
 # MODEL CONFIGURATION
 # --------------------------------------------------
@@ -121,9 +121,15 @@ def predict_ticket(message: str) -> dict:
     else:
         decision_margin = None
 
+    needs_review = (
+        decision_margin is None
+        or decision_margin < REVIEW_MARGIN_THRESHOLD
+    )
+
     # Return prediction
     return {
         "predicted_intent": str(predicted_intent),
         "predicted_category": str(predicted_category),
-        "decision_margin": decision_margin
+        "decision_margin": decision_margin,
+        "needs_review": needs_review
     }

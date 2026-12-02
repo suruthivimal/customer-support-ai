@@ -66,4 +66,6 @@ class TicketResponse(BaseModel):
 
     prediction_margin: float | None = None
 
+    needs_review: bool = False
+
     model_config = ConfigDict(from_attributes=True)

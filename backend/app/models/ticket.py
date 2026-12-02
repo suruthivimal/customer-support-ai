@@ -8,7 +8,8 @@ from sqlalchemy import (
     DateTime,
     Enum as SQLAlchemyEnum,
     ForeignKey,
-    Float
+    Float,
+    Boolean
 )
 
 from sqlalchemy.orm import (
@@ -111,4 +112,10 @@ class Ticket(Base):
     # Relationship with customer
     customer: Mapped["Customer"] = relationship(
         back_populates="tickets"
+    )
+
+    needs_review: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        nullable=False
     )
