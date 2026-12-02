@@ -7,7 +7,8 @@ from sqlalchemy import (
     Text,
     DateTime,
     Enum as SQLAlchemyEnum,
-    ForeignKey
+    ForeignKey,
+    Float
 )
 
 from sqlalchemy.orm import (
@@ -65,6 +66,17 @@ class Ticket(Base):
 
     category: Mapped[str | None] = mapped_column(
         String(100),
+        nullable=True
+    )
+
+    # ML prediction information
+    predicted_intent: Mapped[str | None] = mapped_column(
+        String(100),
+        nullable=True
+    )
+
+    prediction_margin: Mapped[float | None] = mapped_column(
+        Float,
         nullable=True
     )
 

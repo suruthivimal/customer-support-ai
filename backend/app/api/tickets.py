@@ -28,11 +28,14 @@ from app.core.dependencies import (
     require_roles
 )
 
+from ml.src.predictor import predict_ticket
+
+from app.services.priority_engine import predict_priority
 
 router = APIRouter()
 
 
-# Create ticket
+# Create ticket with automatic ML classification
 @router.post("/", response_model=TicketResponse, status_code=201)
 def create_ticket(
     ticket_data: TicketCreate,
@@ -87,10 +90,38 @@ def create_ticket(
             detail="Customer not found"
         )
 
+    # Combine title and description for ML prediction
+    message = f"{ticket_data.title} {ticket_data.description}"
+
+    # Generate ML prediction
+    try:
+        prediction = predict_ticket(message)
+
+    except (FileNotFoundError, ValueError) as error:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Ticket classification service unavailable: {str(error)}"
+        )
+
+    # Predict ticket priority
+    predicted_priority = predict_priority(
+        ticket_data.title,
+        ticket_data.description
+    )
+
+    #create ticket with ML prediction results
     ticket = Ticket(
         title=ticket_data.title,
         description=ticket_data.description,
-        category=ticket_data.category,
+
+        # ML classification
+        category=prediction["predicted_category"],
+        predicted_intent=prediction["predicted_intent"],
+        prediction_margin=prediction["decision_margin"],
+
+        # Automatic priority assignment
+        priority=predicted_priority,
+        
         customer_id=customer_id
     )
 

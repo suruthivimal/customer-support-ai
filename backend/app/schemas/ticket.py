@@ -21,8 +21,6 @@ class TicketCreate(BaseModel):
 
     customer_id: Optional[int] = None
 
-    category: Optional[str] = None
-
 
 class TicketUpdate(BaseModel):
 
@@ -63,5 +61,9 @@ class TicketResponse(BaseModel):
     created_at: datetime
 
     updated_at: datetime
+
+    predicted_intent: str | None = None
+
+    prediction_margin: float | None = None
 
     model_config = ConfigDict(from_attributes=True)
