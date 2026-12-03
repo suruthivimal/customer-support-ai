@@ -71,6 +71,11 @@ class Ticket(Base):
     )
 
     # ML prediction information
+    predicted_category: Mapped[str | None] = mapped_column(
+        String(100),
+        nullable=True
+    )
+
     predicted_intent: Mapped[str | None] = mapped_column(
         String(100),
         nullable=True
@@ -78,6 +83,42 @@ class Ticket(Base):
 
     prediction_margin: Mapped[float | None] = mapped_column(
         Float,
+        nullable=True
+    )
+
+    # Human-reviewed intent, if corrected
+    reviewed_intent: Mapped[str | None] = mapped_column(
+        String(100),
+        nullable=True
+    )
+
+    # ML review flag
+    needs_review: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        nullable=False
+    )
+
+    # Human review tracking
+    is_reviewed: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        nullable=False
+    )
+
+    reviewed_by_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True
+    )
+
+    reviewed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True
+    )
+
+    review_notes: Mapped[str | None] = mapped_column(
+        Text,
         nullable=True
     )
 
@@ -114,8 +155,6 @@ class Ticket(Base):
         back_populates="tickets"
     )
 
-    needs_review: Mapped[bool] = mapped_column(
-        Boolean,
-        default=False,
-        nullable=False
+    reviewer: Mapped["User | None"] = relationship(
+        foreign_keys=[reviewed_by_user_id]
     )

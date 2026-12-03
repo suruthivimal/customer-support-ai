@@ -1,26 +1,34 @@
 
+from datetime import datetime, timezone
 from typing import Annotated
 
 from fastapi import (
     APIRouter,
     Depends,
     HTTPException,
-    Response
+    Response,
+    Query
 )
 
 from sqlalchemy.orm import Session
-from sqlalchemy import select
+from sqlalchemy import select, or_, func
 
 from app.database import get_db
 
-from app.models.ticket import Ticket
+from app.models.ticket import (
+    Ticket,
+    TicketStatus,
+    TicketPriority
+)
+
 from app.models.customer import Customer
 from app.models.user import User
 
 from app.schemas.ticket import (
     TicketCreate,
     TicketUpdate,
-    TicketResponse
+    TicketResponse,
+    TicketReviewRequest
 )
 
 from app.core.dependencies import (
@@ -31,6 +39,7 @@ from app.core.dependencies import (
 from ml.src.predictor import predict_ticket
 
 from app.services.priority_engine import predict_priority
+
 
 router = APIRouter()
 
@@ -76,7 +85,6 @@ def create_ticket(
             )
 
     else:
-
         raise HTTPException(
             status_code=403,
             detail="Permission denied"
@@ -109,20 +117,23 @@ def create_ticket(
         ticket_data.description
     )
 
-    #create ticket with ML prediction results
+    # Create ticket with ML prediction results
     ticket = Ticket(
         title=ticket_data.title,
         description=ticket_data.description,
 
-        # ML classification
+        # Original ML classification
         category=prediction["predicted_category"],
+        predicted_category=prediction["predicted_category"],
         predicted_intent=prediction["predicted_intent"],
         prediction_margin=prediction["decision_margin"],
 
         # Automatic priority assignment
         priority=predicted_priority,
 
+        # Human review tracking defaults
         needs_review=prediction["needs_review"],
+        is_reviewed=False,
 
         customer_id=customer_id
     )
@@ -134,35 +145,156 @@ def create_ticket(
     return ticket
 
 
-# Retrieve tickets
+# Retrieve tickets with search, filters, and pagination
 @router.get("/", response_model=list[TicketResponse])
 def get_tickets(
     current_user: Annotated[
         User,
         Depends(get_current_active_user)
     ],
-    skip: int = 0,
-    limit: int = 20,
+    search: str | None = Query(
+        default=None,
+        min_length=1,
+        max_length=200
+    ),
+    status: TicketStatus | None = None,
+    priority: TicketPriority | None = None,
+    category: str | None = Query(
+        default=None,
+        min_length=1,
+        max_length=100
+    ),
+    needs_review: bool | None = None,
+    skip: int = Query(default=0, ge=0),
+    limit: int = Query(default=20, ge=1, le=100),
     db: Session = Depends(get_db)
 ):
-
     statement = select(Ticket)
 
     # Customers can only see their own tickets
     if current_user.role == "customer":
-
         statement = statement.where(
             Ticket.customer_id == current_user.customer_id
         )
 
+    # Search in ticket title and description
+    if search and search.strip():
+        search_term = f"%{search.strip()}%"
+
+        statement = statement.where(
+            or_(
+                Ticket.title.ilike(search_term),
+                Ticket.description.ilike(search_term)
+            )
+        )
+
+    # Filter by ticket status
+    if status is not None:
+        statement = statement.where(
+            Ticket.status == status
+        )
+
+    # Filter by ticket priority
+    if priority is not None:
+        statement = statement.where(
+            Ticket.priority == priority
+        )
+
+    # Filter by category (case-insensitive)
+    if category and category.strip():
+        statement = statement.where(
+            func.lower(Ticket.category) == category.strip().lower()
+        )
+
+    # Filter tickets requiring manual review
+    if needs_review is not None:
+        statement = statement.where(
+            Ticket.needs_review == needs_review
+        )
+
+    # Sort and paginate results
     statement = (
         statement
         .order_by(Ticket.id.desc())
         .offset(skip)
-        .limit(min(max(limit, 1), 100))
+        .limit(limit)
     )
 
     return db.scalars(statement).all()
+
+
+# Retrieve tickets that still require human review
+@router.get("/review-queue", response_model=list[TicketResponse])
+def get_review_queue(
+    skip: int = Query(default=0, ge=0),
+    limit: int = Query(default=20, ge=1, le=100),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(
+        require_roles("admin", "agent")
+    )
+):
+    tickets = db.scalars(
+        select(Ticket)
+        .where(
+            Ticket.needs_review.is_(True),
+            Ticket.is_reviewed.is_(False)
+        )
+        .order_by(Ticket.created_at.desc())
+        .offset(skip)
+        .limit(limit)
+    ).all()
+
+    return tickets
+
+
+# Review and correct an ML prediction - Admin and Agent only
+@router.post(
+    "/{ticket_id}/review",
+    response_model=TicketResponse
+)
+def review_ticket(
+    ticket_id: int,
+    review_data: TicketReviewRequest,
+    current_user: Annotated[
+        User,
+        Depends(require_roles("admin", "agent"))
+    ],
+    db: Session = Depends(get_db)
+):
+    ticket = db.get(Ticket, ticket_id)
+
+    if ticket is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Ticket not found"
+        )
+
+    # Prevent accidental duplicate reviews
+    if ticket.is_reviewed:
+        raise HTTPException(
+            status_code=409,
+            detail="This ticket has already been reviewed"
+        )
+
+    # Save the human-reviewed classification
+    ticket.category = review_data.category.strip().upper()
+
+    ticket.reviewed_intent = (
+        review_data.reviewed_intent.strip()
+        if review_data.reviewed_intent
+        else None
+    )
+
+    # Record review details
+    ticket.is_reviewed = True
+    ticket.reviewed_by_user_id = current_user.id
+    ticket.reviewed_at = datetime.now(timezone.utc)
+    ticket.review_notes = review_data.review_notes
+
+    db.commit()
+    db.refresh(ticket)
+
+    return ticket
 
 
 # Retrieve one ticket

@@ -6,6 +6,7 @@ from app.api.customers import router as customer_router
 from app.api.tickets import router as ticket_router
 from app.api.auth import router as auth_router
 from app.api.predictions import router as prediction_router
+from app.api import analytics
 
 
 app = FastAPI(
@@ -72,4 +73,11 @@ app.include_router(
     prediction_router,
     prefix="/api/v1/predictions",
     tags=["ML Predictions"]
+)
+
+# Analytics routes
+app.include_router(
+    analytics.router,
+    prefix="/api/v1",
+    tags=["Analytics"]
 )

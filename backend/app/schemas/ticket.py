@@ -1,6 +1,5 @@
 
 from datetime import datetime
-
 from typing import Optional
 
 from pydantic import BaseModel, Field, ConfigDict
@@ -9,7 +8,6 @@ from app.models.ticket import TicketStatus, TicketPriority
 
 
 class TicketCreate(BaseModel):
-
     title: str = Field(
         min_length=5,
         max_length=200
@@ -23,7 +21,6 @@ class TicketCreate(BaseModel):
 
 
 class TicketUpdate(BaseModel):
-
     title: Optional[str] = Field(
         default=None,
         min_length=5,
@@ -42,30 +39,51 @@ class TicketUpdate(BaseModel):
     priority: Optional[TicketPriority] = None
 
 
+class TicketReviewRequest(BaseModel):
+    category: str = Field(
+        min_length=1,
+        max_length=100
+    )
+
+    reviewed_intent: Optional[str] = Field(
+        default=None,
+        max_length=100
+    )
+
+    review_notes: Optional[str] = Field(
+        default=None,
+        max_length=2000
+    )
+
+
 class TicketResponse(BaseModel):
-
     id: int
-
     title: str
-
     description: str
-
     customer_id: int
 
-    category: Optional[str]
+    # Current operational classification
+    category: Optional[str] = None
+
+    # Original ML prediction
+    predicted_category: Optional[str] = None
+    predicted_intent: Optional[str] = None
+    prediction_margin: Optional[float] = None
+
+    # Human review result
+    reviewed_intent: Optional[str] = None
+    is_reviewed: bool = False
+    reviewed_by_user_id: Optional[int] = None
+    reviewed_at: Optional[datetime] = None
+    review_notes: Optional[str] = None
+
+    # ML review flag
+    needs_review: bool = False
 
     status: TicketStatus
-
     priority: TicketPriority
 
     created_at: datetime
-
     updated_at: datetime
-
-    predicted_intent: str | None = None
-
-    prediction_margin: float | None = None
-
-    needs_review: bool = False
 
     model_config = ConfigDict(from_attributes=True)
