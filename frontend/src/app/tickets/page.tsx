@@ -13,6 +13,7 @@ interface Ticket {
   predicted_intent: string | null;
   prediction_margin: number | null;
   needs_review: boolean;
+  is_reviewed: boolean;
   status: string;
   priority: string;
   created_at: string;
@@ -87,7 +88,11 @@ export default function TicketsPage() {
   }, [router, search, category, priority, status, needsReview]);
 
   useEffect(() => {
-    loadTickets();
+    const timer = setTimeout(() => {
+      void loadTickets();
+    }, 0);
+
+    return () => clearTimeout(timer);
   }, [loadTickets]);
 
   async function updateStatus(ticketId: number, newStatus: string) {
@@ -188,8 +193,16 @@ export default function TicketsPage() {
           >
             <option value="">All Categories</option>
             <option value="ACCOUNT">Account</option>
+            <option value="CANCEL">Cancel</option>
+            <option value="CONTACT">Contact</option>
+            <option value="DELIVERY">Delivery</option>
+            <option value="FEEDBACK">Feedback</option>
+            <option value="INVOICE">Invoice</option>
+            <option value="ORDER">Order</option>
             <option value="PAYMENT">Payment</option>
             <option value="REFUND">Refund</option>
+            <option value="SHIPPING">Shipping</option>
+            <option value="SUBSCRIPTION">Subscription</option>
           </select>
 
           <select
@@ -280,6 +293,7 @@ export default function TicketsPage() {
                     <th className="p-4">Status</th>
                     <th className="p-4">Review</th>
                     <th className="p-4">Created</th>
+                    <th className="p-4">Actions</th>
                   </tr>
                 </thead>
 
@@ -332,7 +346,7 @@ export default function TicketsPage() {
                       </td>
 
                       <td className="p-4">
-                        {ticket.needs_review ? (
+                        {ticket.needs_review && !ticket.is_reviewed ? (
                           <span className="rounded-full bg-red-100 px-3 py-1 text-xs font-medium text-red-700">
                             Review
                           </span>
@@ -345,6 +359,14 @@ export default function TicketsPage() {
 
                       <td className="whitespace-nowrap p-4 text-slate-500">
                         {new Date(ticket.created_at).toLocaleDateString()}
+                      </td>
+                      <td className="whitespace-nowrap p-4">
+                        <button
+                          onClick={() => router.push(`/tickets/${ticket.id}`)}
+                          className="rounded-lg bg-blue-600 px-3 py-1 text-xs font-medium text-white hover:bg-blue-700"
+                        >
+                          View Details
+                        </button>
                       </td>
                     </tr>
                   ))}

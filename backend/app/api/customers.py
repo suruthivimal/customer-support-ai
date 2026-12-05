@@ -1,9 +1,8 @@
-from fastapi import APIRouter, Depends
-from app.core.dependencies import require_roles
-
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from sqlalchemy import select
+
+from app.core.dependencies import require_roles
 
 from app.database import get_db
 from app.models.customer import Customer
@@ -14,7 +13,7 @@ from app.schemas.customer import (
 
 router = APIRouter(
     dependencies=[
-        Depends(require_roles(["admin", "agent"]))
+        Depends(require_roles("admin", "agent"))
     ]
 )
 
@@ -26,9 +25,11 @@ def create_customer(
     db: Session = Depends(get_db)
 ):
 
+    email = str(customer_data.email).lower()
+
     existing_customer = db.scalar(
         select(Customer).where(
-            Customer.email == str(customer_data.email)
+            Customer.email == email
         )
     )
 
@@ -40,7 +41,7 @@ def create_customer(
 
     customer = Customer(
         full_name=customer_data.full_name,
-        email=str(customer_data.email)
+        email=email
     )
 
     db.add(customer)

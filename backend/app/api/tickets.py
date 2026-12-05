@@ -290,6 +290,7 @@ def review_ticket(
     ticket.reviewed_by_user_id = current_user.id
     ticket.reviewed_at = datetime.now(timezone.utc)
     ticket.review_notes = review_data.review_notes
+    ticket.needs_review = False
 
     db.commit()
     db.refresh(ticket)

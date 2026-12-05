@@ -83,7 +83,10 @@ def get_ticket_analytics(
     # 5. Count tickets requiring human review
     needs_review_count = db.scalar(
         select(func.count(Ticket.id))
-        .where(Ticket.needs_review.is_(True))
+        .where(
+            Ticket.needs_review.is_(True),
+            Ticket.is_reviewed.is_(False)
+        )
     ) or 0
 
     return {

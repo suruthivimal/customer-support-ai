@@ -154,7 +154,7 @@ export default function Dashboard() {
           </h2>
 
           <p className="mt-1 text-slate-500">
-            Here's an overview of your customer support platform.
+            Here&apos;s an overview of your customer support platform.
           </p>
 
           <div className="mt-3 flex flex-wrap gap-3 text-sm">

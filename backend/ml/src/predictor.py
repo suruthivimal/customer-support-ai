@@ -103,8 +103,6 @@ def predict_ticket(message: str) -> dict:
         )
 
     # Calculate decision-score margin
-    classifier = model.named_steps["classifier"]
-
     decision_scores = model.decision_function([message])
 
     if decision_scores.ndim == 2:

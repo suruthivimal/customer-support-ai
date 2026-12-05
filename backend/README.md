@@ -1,6 +1,6 @@
 # Customer Support Intelligence API — Backend
 
-This directory contains the FastAPI backend, PostgreSQL/SQLAlchemy database layer, Alembic migrations, staff provisioning CLI, and the machine learning research & model artifacts for the **Customer Support Intelligence** platform.
+This directory contains the FastAPI backend, PostgreSQL/SQLAlchemy database layer, Alembic migrations, rule-based priority engine, staff provisioning CLI, and the machine learning research, inference service, and model artifacts for the **Customer Support Intelligence** platform.
 
 ---
 
@@ -12,17 +12,18 @@ This directory contains the FastAPI backend, PostgreSQL/SQLAlchemy database laye
    - [Application Entrypoint (`app/main.py`)](#application-entrypoint-appmainpy)
    - [Configuration, Security & RBAC (`app/core/`)](#configuration-security--rbac-appcore)
    - [Database Layer (`app/database.py`)](#database-layer-appdatabasepy)
+   - [Services (`app/services/`)](#services-appservices)
    - [SQLAlchemy Models (`app/models/`)](#sqlalchemy-models-appmodels)
    - [Pydantic Schemas (`app/schemas/`)](#pydantic-schemas-appschemas)
    - [API Endpoints (`app/api/`)](#api-endpoints-appapi)
 4. [Database Migrations (`migrations/`)](#database-migrations-migrations)
 5. [Staff Provisioning Script (`scripts/`)](#staff-provisioning-script-scripts)
-6. [Machine Learning Pipeline (`ml/`)](#machine-learning-pipeline-ml)
+6. [Machine Learning Pipeline & Inference (`ml/`)](#machine-learning-pipeline--inference-ml)
+   - [Production Inference (`ml/src/predictor.py`)](#production-inference-mlsrcpredictorpy)
    - [Dataset & Preprocessing](#dataset--preprocessing)
    - [Notebooks Walkthrough](#notebooks-walkthrough)
    - [Model Artifacts & Benchmark Results](#model-artifacts--benchmark-results)
 7. [Setup & Running Locally](#setup--running-locally)
-8. [Current Status & Known Observations](#current-status--known-observations)
 
 ---
 
@@ -39,9 +40,11 @@ backend/
 │   ├── main.py                  # FastAPI app, CORS, root/health routes, router mounting
 │   ├── database.py              # SQLAlchemy engine, SessionLocal, Base, get_db()
 │   ├── api/
+│   │   ├── analytics.py         # /api/v1/analytics/tickets (staff analytics)
 │   │   ├── auth.py              # /api/v1/auth (register, token login, /me)
-│   │   ├── customers.py         # /api/v1/customers (CRUD for staff)
-│   │   └── tickets.py           # /api/v1/tickets (role-scoped ticket CRUD)
+│   │   ├── customers.py         # /api/v1/customers (staff customer management)
+│   │   ├── predictions.py       # /api/v1/predictions/classify (standalone ML endpoint)
+│   │   └── tickets.py           # /api/v1/tickets (ML-powered CRUD, search, review queue)
 │   ├── core/
 │   │   ├── config.py            # Loads & validates SECRET_KEY, JWT settings
 │   │   ├── security.py          # Argon2 hashing (pwdlib) & JWT creation (PyJWT)
@@ -51,20 +54,32 @@ backend/
 │   │   ├── customer.py          # Customer ORM model
 │   │   ├── ticket.py            # Ticket ORM model, TicketStatus & TicketPriority enums
 │   │   └── user.py              # User ORM model & UserRole enum
-│   └── schemas/
-│       ├── auth.py              # UserRegister, TokenResponse, UserResponse
-│       ├── customer.py          # CustomerCreate, CustomerResponse
-│       └── ticket.py            # TicketCreate, TicketUpdate, TicketResponse
+│   ├── schemas/
+│   │   ├── analytics.py         # TicketAnalyticsResponse
+│   │   ├── auth.py              # UserRegister, TokenResponse, UserResponse
+│   │   ├── customer.py          # CustomerCreate, CustomerResponse
+│   │   ├── prediction.py        # PredictionRequest, PredictionResponse
+│   │   └── ticket.py            # TicketCreate, TicketUpdate, TicketReviewRequest, TicketResponse
+│   └── services/
+│       ├── __init__.py
+│       └── priority_engine.py   # Rule-based heuristic ticket priority classifier
 ├── migrations/
 │   ├── env.py                   # Alembic environment loading DATABASE_URL from .env
 │   ├── script.py.mako           # Migration template
 │   └── versions/
 │       ├── 0838fa54fc89_create_customers_and_tickets_tables.py
-│       └── 558865a8857b_add_users_authentication_table.py
+│       ├── 558865a8857b_add_users_authentication_table.py
+│       ├── 52921743b62f_add_ml_prediction_fields_to_tickets.py
+│       ├── a4f36b3058e9_add_needs_review_to_tickets.py
+│       └── 370cee3477b9_add_ticket_human_review_tracking.py
 ├── scripts/
 │   ├── __init__.py
 │   └── create_staff.py          # Interactive CLI to create admin/agent users
 └── ml/
+    ├── __init__.py
+    ├── evaluate_prediction_quality.py # Evaluates deployed model & decision margins
+    ├── inspect_model.py         # Prints saved model bundle keys, mappings & pipeline
+    ├── test_predictor.py        # Quick smoke test for predict_ticket()
     ├── data/
     │   ├── raw/
     │   │   └── Bitext_Sample_Customer_Support_Training_Dataset_27K_responses-v11.csv
@@ -72,12 +87,17 @@ backend/
     │       ├── train.csv
     │       ├── test.csv
     │       ├── train_intent_clean.csv
-    │       └── test_intent_clean.csv
+    │       ├── test_intent_clean.csv
+    │       ├── prediction_quality_instruction.csv
+    │       ├── prediction_quality_normalized_instruction.csv
+    │       └── ood_prediction_quality_deployed_model.csv
     ├── models/                  # Saved scikit-learn .pkl pipelines & model bundles
     ├── notebooks/               # 01 through 06 EDA, training, & generalization notebooks
     ├── reports/
     │   └── model_comparison.csv # Saved comparison of baseline vs word+char LR
-    └── src/                     # Placeholder directory for future production ML modules
+    └── src/
+        ├── __init__.py
+        └── predictor.py         # Cached hierarchical intent/category predictor + review flag
 ```
 
 ---
@@ -104,6 +124,8 @@ backend/
   - `/api/v1/customers`
   - `/api/v1/tickets`
   - `/api/v1/auth`
+  - `/api/v1/predictions`
+  - `/api/v1/analytics`
 
 ### Configuration, Security & RBAC (`app/core/`)
 
@@ -123,6 +145,15 @@ backend/
 - Creates a SQLAlchemy engine with `pool_pre_ping=True`, `pool_size=5`, and `max_overflow=10`.
 - Defines `SessionLocal`, declarative `Base`, and `get_db()` dependency yielding a database session per request.
 
+### Services (`app/services/`)
+
+- **`priority_engine.py`**:
+  - `predict_priority(title, description)` assigns a `TicketPriority` using deterministic, transparent business rules rather than an ML model:
+    - `URGENT`: Matches `URGENT_ISSUES` (e.g., `"account hacked"`, `"security breach"`, `"system outage"`) or `URGENCY_WORDS` (`"urgent"`, `"asap"`, etc.) when none of `NEGATION_PHRASES` (`"not urgent"`, `"no rush"`, etc.) appear.
+    - `HIGH`: Matches `HIGH_ISSUES` (e.g., `"payment failed"`, `"charged twice"`, `"cannot log in"`, `"order missing"`, `"refund overdue"`).
+    - `LOW`: Matches `LOW_PRIORITY_PHRASES` (e.g., `"general question"`, `"feature request"`, `"how does this work"`).
+    - `MEDIUM`: Default fallback.
+
 ### SQLAlchemy Models (`app/models/`)
 
 1. **`Customer` (`customers` table)**
@@ -135,13 +166,14 @@ backend/
 2. **`Ticket` (`tickets` table)**
    - `id` (PK, indexed)
    - `customer_id` (`ForeignKey("customers.id", ondelete="CASCADE")`, indexed, not null)
-   - `title` (`String(200)`, not null)
-   - `description` (`Text`, not null)
-   - `category` (`String(100)`, nullable)
+   - `title` (`String(200)`, not null), `description` (`Text`, not null)
+   - `category` (`String(100)`, nullable — operational category, updated on human review)
+   - **ML prediction fields:** `predicted_category` (`String(100)`), `predicted_intent` (`String(100)`), `prediction_margin` (`Float`), `needs_review` (`Boolean`, default `False`)
+   - **Human review tracking fields:** `reviewed_intent` (`String(100)`), `is_reviewed` (`Boolean`, default `False`), `reviewed_by_user_id` (`ForeignKey("users.id", ondelete="SET NULL")`, indexed), `reviewed_at` (`DateTime(timezone=True)`), `review_notes` (`Text`)
    - `status` (`TicketStatus` enum: `open`, `in_progress`, `resolved`, `closed`; default `open`)
    - `priority` (`TicketPriority` enum: `low`, `medium`, `high`, `urgent`; default `medium`)
    - `created_at`, `updated_at` (`DateTime(timezone=True)`, UTC timestamps)
-   - `customer` relationship
+   - `customer` and `reviewer` relationships
 
 3. **`User` (`users` table)**
    - `id` (PK, indexed)
@@ -156,17 +188,11 @@ backend/
 
 ### Pydantic Schemas (`app/schemas/`)
 
-- **`auth.py`**:
-  - `UserRegister`: `full_name` (2–150 chars), `email` (`EmailStr`), `password` (12–128 chars).
-  - `TokenResponse`: `access_token`, `token_type` (`"bearer"`).
-  - `UserResponse`: Serializes `id`, `full_name`, `email`, `role`, `is_active`, `customer_id`, `created_at`.
-- **`customer.py`**:
-  - `CustomerCreate`: `full_name`, `email` (`EmailStr`).
-  - `CustomerResponse`: `id`, `full_name`, `email`, `created_at`.
-- **`ticket.py`**:
-  - `TicketCreate`: `title` (5–200 chars), `description` (min 10 chars), optional `customer_id` and `category`.
-  - `TicketUpdate`: Optional `title`, `description`, `category`, `status`, `priority`.
-  - `TicketResponse`: Full ticket fields including `status`, `priority`, `created_at`, `updated_at`.
+- **`auth.py`**: `UserRegister` (`full_name` 2–150 chars, `email`, `password` 12–128 chars), `TokenResponse`, `UserResponse`.
+- **`customer.py`**: `CustomerCreate`, `CustomerResponse`.
+- **`prediction.py`**: `PredictionRequest` (`message` 1–5000 chars, stripped & non-empty), `PredictionResponse` (`predicted_intent`, `predicted_category`, `decision_margin`, `needs_review`).
+- **`ticket.py`**: `TicketCreate` (`title` 5–200 chars, `description` min 10 chars, optional `customer_id`), `TicketUpdate`, `TicketReviewRequest` (`category`, optional `reviewed_intent`, optional `review_notes`), `TicketResponse`.
+- **`analytics.py`**: `TicketAnalyticsResponse` (`total_tickets`, `needs_review_count`, `status_counts`, `priority_counts`, `category_counts`).
 
 ### API Endpoints (`app/api/`)
 
@@ -175,44 +201,59 @@ backend/
 | Method | Endpoint | Access | Description |
 | :--- | :--- | :--- | :--- |
 | `POST` | `/api/v1/auth/register` | Public | Registers a new customer user. Lowercases email, rejects duplicates (`409`), and atomically creates both a `Customer` and a linked `User` (`role="customer"`). Returns `201`. |
-| `POST` | `/api/v1/auth/token` | Public | OAuth2 password login (`username` = email, `password`). Verifies Argon2 password hash (`401` on mismatch), checks `is_active` (`403` if inactive), returns Bearer JWT. |
+| `POST` | `/api/v1/auth/token` | Public | OAuth2 password login (`username` = email, `password`). Verifies Argon2 hash (`401` on mismatch), checks `is_active` (`403` if inactive), returns Bearer JWT. |
 | `GET` | `/api/v1/auth/me` | Authenticated (Active) | Returns the currently authenticated user's profile (`UserResponse`). |
 
 #### Customers (`/api/v1/customers`)
 
 | Method | Endpoint | Access | Description |
 | :--- | :--- | :--- | :--- |
-| `POST` | `/api/v1/customers/` | `admin`, `agent` | Creates a standalone customer record (`409` if email exists). Returns `201`. |
+| `POST` | `/api/v1/customers/` | `admin`, `agent` | Creates a standalone customer record (lowercased email; `409` if email exists). Returns `201`. |
 | `GET` | `/api/v1/customers/` | `admin`, `agent` | Lists all customers ordered by `id`. |
 | `GET` | `/api/v1/customers/{customer_id}` | `admin`, `agent` | Retrieves a single customer by `id` (`404` if not found). |
-
-> **Note:** See [Current Status & Known Observations](#current-status--known-observations) regarding the `require_roles` call signature in `app/api/customers.py`.
 
 #### Tickets (`/api/v1/tickets`)
 
 | Method | Endpoint | Access | Description |
 | :--- | :--- | :--- | :--- |
-| `POST` | `/api/v1/tickets/` | Authenticated (Active) | Creates a ticket (`201`). Customers can only create tickets for their own `customer_id` (`403` otherwise); admins/agents must specify a valid `customer_id`. |
-| `GET` | `/api/v1/tickets/` | Authenticated (Active) | Paginated ticket list (`skip`, `limit` clamped `1..100`, ordered by `id` desc). Customers only see their own tickets; admins/agents see all. |
+| `POST` | `/api/v1/tickets/` | Authenticated (Active) | Creates a ticket (`201`). Automatically runs `predict_ticket()` for category/intent/margin/`needs_review` and `predict_priority()` for priority. Customers can only create tickets for themselves (`403` otherwise); staff must supply `customer_id`. |
+| `GET` | `/api/v1/tickets/` | Authenticated (Active) | Lists tickets ordered by `id` desc with filtering (`search`, `status`, `priority`, `category`, `needs_review`) and pagination (`skip`, `limit` `1..100`). Customers only see their own tickets. |
+| `GET` | `/api/v1/tickets/review-queue` | `admin`, `agent` | Returns paginated tickets where `needs_review=True` and `is_reviewed=False`, ordered by `created_at` desc. |
+| `POST` | `/api/v1/tickets/{ticket_id}/review` | `admin`, `agent` | Submits a human review (`409` if already reviewed). Updates `category`, `reviewed_intent`, `review_notes`, `reviewed_by_user_id`, `reviewed_at`, sets `is_reviewed=True`, and clears `needs_review=False`. |
 | `GET` | `/api/v1/tickets/{ticket_id}` | Authenticated (Active) | Retrieves a ticket by `id` (`404` if missing or if a customer requests another customer's ticket). |
 | `PATCH` | `/api/v1/tickets/{ticket_id}` | `admin`, `agent` | Partially updates ticket fields (`title`, `description`, `category`, `status`, `priority`). |
 | `DELETE` | `/api/v1/tickets/{ticket_id}` | `admin` | Deletes a ticket (`204 No Content`). |
+
+#### ML Predictions (`/api/v1/predictions`)
+
+| Method | Endpoint | Access | Description |
+| :--- | :--- | :--- | :--- |
+| `POST` | `/api/v1/predictions/classify` | Authenticated (Active) | Runs `predict_ticket(request.message)` and returns `predicted_intent`, `predicted_category`, `decision_margin`, and `needs_review`. |
+
+#### Analytics (`/api/v1/analytics`)
+
+| Method | Endpoint | Access | Description |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/v1/analytics/tickets` | `admin`, `agent` | Returns aggregated `total_tickets`, `needs_review_count` (unreviewed tickets flagged for review), `status_counts`, `priority_counts`, and `category_counts`. |
 
 ---
 
 ## Database Migrations (`migrations/`)
 
-Alembic is configured in `alembic.ini` and `migrations/env.py` to load `DATABASE_URL` from `.env` and enable `compare_type=True`.
+Alembic is configured in `alembic.ini` and `migrations/env.py` to load `DATABASE_URL` from `.env`, import `Customer`, `Ticket`, and `User`, and enable `compare_type=True`.
 
-Two revisions have been created:
-1. **`0838fa54fc89_create_customers_and_tickets_tables.py`** — Creates `customers` and `tickets` tables, indexes (`ix_customers_id`, `ix_customers_email`, `ix_tickets_id`, `ix_tickets_customer_id`), foreign key `tickets.customer_id -> customers.id` (`ON DELETE CASCADE`), and PostgreSQL enums `ticketstatus` and `ticketpriority`.
-2. **`558865a8857b_add_users_authentication_table.py`** — Creates `users` table, indexes (`ix_users_id`, `ix_users_email`), and unique foreign key `users.customer_id -> customers.id` (`ON DELETE CASCADE`).
+Five revisions form the migration chain:
+1. **`0838fa54fc89_create_customers_and_tickets_tables.py`** — Creates `customers` and `tickets` tables, indexes, `tickets.customer_id` FK (`CASCADE`), and `ticketstatus`/`ticketpriority` enums.
+2. **`558865a8857b_add_users_authentication_table.py`** — Creates `users` table, indexes, and unique `users.customer_id` FK (`CASCADE`).
+3. **`52921743b62f_add_ml_prediction_fields_to_tickets.py`** — Adds `predicted_intent` and `prediction_margin` columns to `tickets`.
+4. **`a4f36b3058e9_add_needs_review_to_tickets.py`** — Adds `needs_review` boolean column (server default `false`) to `tickets`.
+5. **`370cee3477b9_add_ticket_human_review_tracking.py`** — Adds `predicted_category` (backfilled from `category`), `reviewed_intent`, `is_reviewed`, `reviewed_by_user_id` FK (`users.id`, `ON DELETE SET NULL`), `reviewed_at`, and `review_notes`.
 
 ---
 
 ## Staff Provisioning Script (`scripts/`)
 
-Public `/api/v1/auth/register` only creates `customer` accounts. Staff (`admin` and `agent`) accounts are provisioned securely via CLI:
+Public `/api/v1/auth/register` only creates `customer` accounts. Staff (`admin` and `agent`) accounts are provisioned via CLI:
 
 ```bash
 python -m scripts.create_staff --role admin
@@ -224,36 +265,34 @@ python -m scripts.create_staff --role agent
 
 ---
 
-## Machine Learning Pipeline (`ml/`)
+## Machine Learning Pipeline & Inference (`ml/`)
+
+### Production Inference (`ml/src/predictor.py`)
+
+- Loads `ml/models/hierarchical_intent_classifier.pkl` into memory once (`@lru_cache(maxsize=1)`).
+- Predicts one of 27 intents via the scikit-learn `LinearSVC` pipeline and maps it deterministically to one of 11 categories via `intent_to_category`.
+- Computes `decision_margin` as `(top_1_score - top_2_score)` from `decision_function()` and flags `needs_review = True` when `decision_margin < 0.75`.
+- Helper scripts at `backend/ml/`:
+  - `evaluate_prediction_quality.py` — Evaluates the deployed model on `test_intent_clean.csv` (both raw `instruction` and `normalized_instruction`) and exports per-sample decision margin diagnostics.
+  - `test_predictor.py` — Runs sample messages through `predict_ticket()`.
+  - `inspect_model.py` — Inspects the serialized `.pkl` bundle structure.
 
 ### Dataset & Preprocessing
 
 - **Raw Dataset:** `ml/data/raw/Bitext_Sample_Customer_Support_Training_Dataset_27K_responses-v11.csv`
-  - **26,872** rows, **5** columns (`flags`, `instruction`, `category`, `intent`, `response`), **0** missing values.
-  - **11 categories:** `ACCOUNT`, `ORDER`, `REFUND`, `INVOICE`, `CONTACT`, `PAYMENT`, `FEEDBACK`, `DELIVERY`, `SHIPPING`, `SUBSCRIPTION`, `CANCEL`.
-  - **27 fine-grained intents** (~950–1,000 examples per intent in raw data).
+  - **26,872** rows, **5** columns (`flags`, `instruction`, `category`, `intent`, `response`), **0** missing values, **11 categories**, **27 intents**.
 - **Processed Splits (`ml/data/processed/`):**
   - `train.csv` (19,708 rows) & `test.csv` (4,927 rows): 80/20 stratified category split after dropping 2,237 exact `(instruction, category)` duplicates (24,635 rows).
   - `train_intent_clean.csv` (19,419 rows) & `test_intent_clean.csv` (4,855 rows): 80/20 stratified intent split after normalizing text (lowercase, strip, collapse whitespace) and removing 2,598 normalized duplicates (24,274 unique instructions, **0** train-test overlap).
 
 ### Notebooks Walkthrough
 
-1. **`01_dataset_analysis.ipynb`** — Exploratory data analysis: dataset shape (`26,872 x 5`), null/duplicate checks, category and intent distribution plots, and sample inspection.
-2. **`02_data_preprocessing.ipynb`** — Text stripping, category uppercasing, conflict checking (0 conflicting labels), exact deduplication (`24,635` rows), and 80/20 stratified train/test export (`train.csv`, `test.csv`).
-3. **`03_ticket_classification.ipynb`** — Baseline category classifier (`TfidfVectorizer(ngram_range=(1, 2), stop_words="english", max_features=50000, min_df=2, sublinear_tf=True)` + `LogisticRegression(class_weight="balanced")`). Achieved **99.65% accuracy** and **0.9968 Macro F1** on the random split (`ticket_category_model.pkl`).
-4. **`04_intent_generalization_test.ipynb`** — Stress-tested whether category classifiers generalize to **unseen intents** rather than memorizing intent-specific templates:
-   - Initial `StratifiedGroupKFold(n_splits=5)` grouped by intent yielded **71.33% accuracy / 0.3113 Macro F1** because single-intent categories (`CANCEL`, `SUBSCRIPTION`) could not appear in both train and test.
-   - Built a controlled **9-category unseen-intent benchmark** (15,940 train / 8,983 test, holding out 1 intent per eligible category) and compared 5 pipelines, discovering that combining **Word + Character (`char_wb`, 3–5 n-grams) TF-IDF** with **LinearSVC** outperformed all other tested linear/probabilistic baselines (`74.92%` accuracy / `0.7107` Macro F1). Also ran `C` hyperparameter tuning (`[0.1, 0.5, 1.0, 2.0, 5.0]`, selecting `C=0.1`) and detailed per-category error analysis.
-5. **`05_intent_classification.ipynb`** — Implemented a **Hierarchical Intent-to-Category Classifier**:
-   - Trains a `FeatureUnion` (`word_tfidf` + `char_tfidf`) + `LinearSVC(C=1.0, class_weight="balanced")` directly on all **27 intents** (21,497 train / 5,375 test).
-   - Maps predicted intent deterministically to its parent category via `intent_to_category`.
-   - Achieved **99.91% intent accuracy (0.9991 Macro F1)** and **100.00% hierarchical category accuracy (1.0000 Macro F1)**.
-   - Saved as a self-contained dictionary bundle in `ml/models/hierarchical_intent_classifier.pkl`.
-6. **`06_model_generalization_testing.ipynb`** — Leakage audit and out-of-distribution evaluation:
-   - Identified **78** case/whitespace overlaps between `train.csv` and `test.csv`, and built leak-free `train_intent_clean.csv` / `test_intent_clean.csv` (24,274 rows).
-   - Measured train-test cosine similarity (mean `0.7795`, median `0.7915`) and constructed a **group-aware split** using character TF-IDF `NearestNeighbors` + `connected_components` (19,868 template groups, 0 group overlap) — where `LinearSVC` still achieved **99.90%–99.92% accuracy**.
-   - Evaluated on **10 unseen messages** (**90.00%** intent & category accuracy) and a **52-message custom out-of-distribution benchmark** (0 overlaps with raw dataset): Top-1 intent accuracy **61.54%** (32/52), Top-2 **78.85%**, Top-3 **84.62%**, category accuracy **71.15%**.
-   - Discovered that scikit-learn's `"english"` stop words strip key negations (`not`, `no`, `never`, `without`, `cannot`). Preserving those negation words improved custom 52-message accuracy from **61.54% → 63.46% (33/52)** and group-aware test accuracy to **99.92%**.
+1. **`01_dataset_analysis.ipynb`** — EDA on the 26,872 rows, null/duplicate checks, and category/intent distribution plots.
+2. **`02_data_preprocessing.ipynb`** — Text stripping, category uppercasing, conflict checking (0 conflicting labels), exact deduplication (`24,635` rows), and 80/20 stratified split (`train.csv`, `test.csv`).
+3. **`03_ticket_classification.ipynb`** — Baseline Word TF-IDF (1–2 n-grams) + balanced `LogisticRegression` (**99.65%** accuracy, **0.9968** Macro F1 on random split → `ticket_category_model.pkl`).
+4. **`04_intent_generalization_test.ipynb`** — Evaluated unseen-intent generalization across a controlled 9-category split (15,940 train / 8,983 test, 1 held-out intent per category). Word + Character (`char_wb` 3–5) TF-IDF + `LinearSVC` outperformed Logistic Regression, ComplementNB, and SGDClassifier (**74.92%** accuracy, **0.7107** Macro F1).
+5. **`05_intent_classification.ipynb`** — Implemented the **Hierarchical Intent-to-Category Classifier** (`FeatureUnion` of Word + Char TF-IDF + `LinearSVC(C=1.0, class_weight="balanced")`) trained on 27 intents (**99.91%** intent accuracy, **100.00%** hierarchical category accuracy → `hierarchical_intent_classifier.pkl`).
+6. **`06_model_generalization_testing.ipynb`** — Leakage audit (discovered 78 exact overlaps in `train.csv`/`test.csv`), group-aware `StratifiedGroupKFold` split via `NearestNeighbors` + `connected_components` (**99.90%–99.92%** accuracy), 52-message out-of-distribution benchmark (**61.54%** Top-1 / **84.62%** Top-3 intent accuracy, **71.15%** category accuracy), and negation-preservation stop-word experiment (improving OOD accuracy to **63.46%**).
 
 ### Model Artifacts & Benchmark Results
 
@@ -268,11 +307,11 @@ python -m scripts.create_staff --role agent
 | **LinearSVC (`C=1.0`)** | **Word + Char (3–5) TF-IDF** | **0.7492** | **0.7107** | `ticket_category_model_word_char_svm.pkl` |
 | LinearSVC (`C=0.1`, tuned) | Word + Char (3–5) TF-IDF | 0.7479 | 0.7122 | `ticket_category_model_best_svm.pkl` |
 
-#### Other Saved Models (`ml/models/`)
+#### Deployed & Other Saved Models (`ml/models/`)
 
-- `ticket_category_model.pkl` — Notebook 03 baseline category classifier (random split: 99.65% accuracy).
+- `hierarchical_intent_classifier.pkl` — **Currently used in production** (`ml/src/predictor.py`): bundled dictionary (`model`, `intent_to_category`, metadata) predicting 27 intents → 11 categories.
+- `ticket_category_model.pkl` — Notebook 03 baseline category classifier.
 - `ticket_category_model_intent_split.pkl` — Notebook 04 initial `StratifiedGroupKFold` category classifier.
-- `hierarchical_intent_classifier.pkl` — Notebook 05 bundled dictionary (`model`, `intent_to_category`, metadata) predicting 27 intents → 11 categories (99.91% intent accuracy, 100.00% category accuracy on split; 61.54% Top-1 / 84.62% Top-3 on custom 52-message OOD test).
 
 ---
 
@@ -298,7 +337,7 @@ python -m scripts.create_staff --role agent
    DATABASE_URL=postgresql+psycopg://postgres:YOUR_PASSWORD@localhost:5432/customer_support_db
    SECRET_KEY=YOUR_SECRET_KEY
    ```
-   You can generate a strong secret key with:
+   Generate a strong secret key with:
    ```bash
    python -c "import secrets; print(secrets.token_hex(32))"
    ```
@@ -320,11 +359,3 @@ python -m scripts.create_staff --role agent
    - API root: `http://localhost:8000/`
    - Interactive Swagger docs: `http://localhost:8000/docs`
    - Health check: `http://localhost:8000/health`
-
----
-
-## Current Status & Known Observations
-
-- **ML integration pending:** The `ml/src/` directory is currently empty, and the trained models in `ml/models/` are not yet wired into `POST /api/v1/tickets/` for automatic `category` / `intent` prediction.
-- **Customer router RBAC argument bug (`app/api/customers.py`):** Line 17 passes a list (`require_roles(["admin", "agent"])`) instead of unpacked strings (`require_roles("admin", "agent")`). Because `require_roles(*allowed_roles: str)` checks `current_user.role not in allowed_roles`, passing a list wraps it as `(["admin", "agent"],)`, which will deny `admin`/`agent` requests until changed to `require_roles("admin", "agent")`.
-- **Alembic model import (`migrations/env.py`):** Line 15 imports `Customer, Ticket` from `app.models` without `User`. Adding `User` ensures future `alembic revision --autogenerate` runs continue tracking the `users` table.
