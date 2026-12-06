@@ -69,6 +69,7 @@ class TicketResponse(BaseModel):
     predicted_category: Optional[str] = None
     predicted_intent: Optional[str] = None
     prediction_margin: Optional[float] = None
+    sentiment: Optional[str] = None
 
     # Human review result
     reviewed_intent: Optional[str] = None
@@ -82,6 +83,12 @@ class TicketResponse(BaseModel):
 
     status: TicketStatus
     priority: TicketPriority
+
+    # SLA tracking
+    first_response_due_at: Optional[datetime] = None
+    first_responded_at: Optional[datetime] = None
+    resolution_due_at: Optional[datetime] = None
+    resolved_at: Optional[datetime] = None
 
     created_at: datetime
     updated_at: datetime

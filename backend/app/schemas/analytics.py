@@ -7,3 +7,4 @@ class TicketAnalyticsResponse(BaseModel):
     status_counts: dict[str, int]
     priority_counts: dict[str, int]
     category_counts: dict[str, int]
+    sentiment_counts: dict[str, int]

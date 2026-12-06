@@ -18,6 +18,7 @@ interface Analytics {
   status_counts: Record<string, number>;
   priority_counts: Record<string, number>;
   category_counts: Record<string, number>;
+  sentiment_counts: Record<string, number>;
 }
 
 export default function Dashboard() {
@@ -199,8 +200,8 @@ export default function Dashboard() {
 
             </section>
 
-            {/* Category and priority overview */}
-            <section className="mt-8 grid grid-cols-1 gap-6 lg:grid-cols-2">
+            {/* Category, priority, and sentiment overview */}
+            <section className="mt-8 grid grid-cols-1 gap-6 lg:grid-cols-3">
 
               <div className="rounded-xl bg-white p-6 shadow-sm">
                 <h3 className="mb-5 text-lg font-semibold text-slate-800">
@@ -235,6 +236,28 @@ export default function Dashboard() {
                     >
                       <span className="capitalize text-slate-600">
                         {priority.replace("_", " ")}
+                      </span>
+                      <span className="font-semibold text-slate-900">
+                        {count}
+                      </span>
+                    </div>
+                  )
+                )}
+              </div>
+
+              <div className="rounded-xl bg-white p-6 shadow-sm">
+                <h3 className="mb-5 text-lg font-semibold text-slate-800">
+                  Tickets by Sentiment
+                </h3>
+
+                {Object.entries(analytics.sentiment_counts ?? {}).map(
+                  ([sentiment, count]) => (
+                    <div
+                      key={sentiment}
+                      className="mb-4 flex justify-between border-b border-slate-100 pb-3"
+                    >
+                      <span className="capitalize text-slate-600">
+                        {sentiment}
                       </span>
                       <span className="font-semibold text-slate-900">
                         {count}

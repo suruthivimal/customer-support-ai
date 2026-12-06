@@ -31,3 +31,5 @@ class PredictionResponse(BaseModel):
     decision_margin: float | None
 
     needs_review: bool
+
+    sentiment: str

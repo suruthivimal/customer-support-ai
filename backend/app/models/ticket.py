@@ -86,6 +86,11 @@ class Ticket(Base):
         nullable=True
     )
 
+    sentiment: Mapped[str | None] = mapped_column(
+        String(20),
+        nullable=True
+    )
+
     # Human-reviewed intent, if corrected
     reviewed_intent: Mapped[str | None] = mapped_column(
         String(100),
@@ -134,6 +139,27 @@ class Ticket(Base):
         SQLAlchemyEnum(TicketPriority),
         default=TicketPriority.MEDIUM,
         nullable=False
+    )
+
+    # SLA tracking
+    first_response_due_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True
+    )
+
+    first_responded_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True
+    )
+
+    resolution_due_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True
+    )
+
+    resolved_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True
     )
 
     # Timestamps

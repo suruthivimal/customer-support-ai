@@ -10,6 +10,7 @@ from app.schemas.prediction import (
 )
 
 from ml.src.predictor import predict_ticket
+from ml.src.sentiment_predictor import predict_sentiment
 
 
 router = APIRouter()
@@ -30,10 +31,14 @@ def classify_message(
 
     try:
 
-        # Run ML prediction
+        # Run ML predictions
         result = predict_ticket(request.message)
+        sentiment_result = predict_sentiment(request.message)
 
-        return result
+        return {
+            **result,
+            "sentiment": sentiment_result["sentiment"]
+        }
 
     except (FileNotFoundError, ValueError) as error:
 

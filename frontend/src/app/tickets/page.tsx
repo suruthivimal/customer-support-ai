@@ -12,6 +12,7 @@ interface Ticket {
   category: string | null;
   predicted_intent: string | null;
   prediction_margin: number | null;
+  sentiment: string | null;
   needs_review: boolean;
   is_reviewed: boolean;
   status: string;
@@ -30,6 +31,7 @@ export default function TicketsPage() {
   const [category, setCategory] = useState("");
   const [priority, setPriority] = useState("");
   const [status, setStatus] = useState("");
+  const [sentiment, setSentiment] = useState("");
   const [needsReview, setNeedsReview] = useState("");
 
   const loadTickets = useCallback(async () => {
@@ -49,6 +51,7 @@ export default function TicketsPage() {
     if (category) params.set("category", category);
     if (priority) params.set("priority", priority);
     if (status) params.set("status", status);
+    if (sentiment) params.set("sentiment", sentiment);
     if (needsReview) params.set("needs_review", needsReview);
 
     params.set("limit", "100");
@@ -85,7 +88,7 @@ export default function TicketsPage() {
     } finally {
       setLoading(false);
     }
-  }, [router, search, category, priority, status, needsReview]);
+  }, [router, search, category, priority, status, sentiment, needsReview]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -176,7 +179,7 @@ export default function TicketsPage() {
         </div>
 
         {/* Search and filters */}
-        <section className="mb-6 grid grid-cols-1 gap-4 rounded-xl bg-white p-5 shadow-sm sm:grid-cols-2 lg:grid-cols-5">
+        <section className="mb-6 grid grid-cols-1 gap-4 rounded-xl bg-white p-5 shadow-sm sm:grid-cols-2 lg:grid-cols-6">
 
           <input
             type="text"
@@ -230,6 +233,17 @@ export default function TicketsPage() {
           </select>
 
           <select
+            value={sentiment}
+            onChange={(e) => setSentiment(e.target.value)}
+            className="rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-700"
+          >
+            <option value="">All Sentiments</option>
+            <option value="positive">Positive</option>
+            <option value="neutral">Neutral</option>
+            <option value="negative">Negative</option>
+          </select>
+
+          <select
             value={needsReview}
             onChange={(e) => setNeedsReview(e.target.value)}
             className="rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-700"
@@ -245,9 +259,10 @@ export default function TicketsPage() {
               setCategory("");
               setPriority("");
               setStatus("");
+              setSentiment("");
               setNeedsReview("");
             }}
-            className="rounded-lg border border-slate-300 px-4 py-2 text-sm text-slate-700 hover:bg-slate-50 lg:col-span-5 lg:justify-self-end"
+            className="rounded-lg border border-slate-300 px-4 py-2 text-sm text-slate-700 hover:bg-slate-50 lg:col-span-6 lg:justify-self-end"
           >
             Clear Filters
           </button>
@@ -289,6 +304,7 @@ export default function TicketsPage() {
                     <th className="p-4">Ticket</th>
                     <th className="p-4">Category</th>
                     <th className="p-4">Intent</th>
+                    <th className="p-4">Sentiment</th>
                     <th className="p-4">Priority</th>
                     <th className="p-4">Status</th>
                     <th className="p-4">Review</th>
@@ -322,6 +338,20 @@ export default function TicketsPage() {
 
                       <td className="p-4 text-slate-600">
                         {ticket.predicted_intent ?? "—"}
+                      </td>
+
+                      <td className="p-4">
+                        <span
+                          className={`rounded-full px-3 py-1 text-xs font-medium capitalize ${
+                            ticket.sentiment === "positive"
+                              ? "bg-green-100 text-green-700"
+                              : ticket.sentiment === "negative"
+                                ? "bg-red-100 text-red-700"
+                                : "bg-slate-100 text-slate-700"
+                          }`}
+                        >
+                          {ticket.sentiment ?? "—"}
+                        </span>
                       </td>
 
                       <td className="p-4">

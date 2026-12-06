@@ -80,7 +80,27 @@ def get_ticket_analytics(
         category_name = category or "UNCATEGORIZED"
         category_counts[category_name] = count
 
-    # 5. Count tickets requiring human review
+    # 5. Count tickets by sentiment
+    sentiment_rows = db.execute(
+        select(
+            Ticket.sentiment,
+            func.count(Ticket.id)
+        ).group_by(Ticket.sentiment)
+    ).all()
+
+    sentiment_counts = {
+        "positive": 0,
+        "neutral": 0,
+        "negative": 0
+    }
+
+    for sentiment, count in sentiment_rows:
+        if sentiment:
+            sentiment_counts[sentiment] = count
+        else:
+            sentiment_counts["unknown"] = count
+
+    # 6. Count tickets requiring human review
     needs_review_count = db.scalar(
         select(func.count(Ticket.id))
         .where(
@@ -94,5 +114,6 @@ def get_ticket_analytics(
         "needs_review_count": needs_review_count,
         "status_counts": status_counts,
         "priority_counts": priority_counts,
-        "category_counts": category_counts
+        "category_counts": category_counts,
+        "sentiment_counts": sentiment_counts
     }

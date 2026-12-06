@@ -37,8 +37,10 @@ from app.core.dependencies import (
 )
 
 from ml.src.predictor import predict_ticket
+from ml.src.sentiment_predictor import predict_sentiment
 
 from app.services.priority_engine import predict_priority
+from app.services.sla_engine import calculate_sla_deadlines
 
 
 router = APIRouter()
@@ -101,9 +103,10 @@ def create_ticket(
     # Combine title and description for ML prediction
     message = f"{ticket_data.title} {ticket_data.description}"
 
-    # Generate ML prediction
+    # Generate ML prediction and sentiment
     try:
         prediction = predict_ticket(message)
+        sentiment_result = predict_sentiment(message)
 
     except (FileNotFoundError, ValueError) as error:
         raise HTTPException(
@@ -111,10 +114,21 @@ def create_ticket(
             detail=f"Ticket classification service unavailable: {str(error)}"
         )
 
-    # Predict ticket priority
+    # Predict ticket priority using rules + ML signals
     predicted_priority = predict_priority(
         ticket_data.title,
-        ticket_data.description
+        ticket_data.description,
+        sentiment=sentiment_result["sentiment"],
+        category=prediction["predicted_category"],
+        intent=prediction["predicted_intent"],
+    )
+
+    # Calculate SLA deadlines based on predicted priority
+    created_at = datetime.now(timezone.utc)
+
+    sla_deadlines = calculate_sla_deadlines(
+        priority=predicted_priority,
+        created_at=created_at
     )
 
     # Create ticket with ML prediction results
@@ -127,9 +141,15 @@ def create_ticket(
         predicted_category=prediction["predicted_category"],
         predicted_intent=prediction["predicted_intent"],
         prediction_margin=prediction["decision_margin"],
+        sentiment=sentiment_result["sentiment"],
 
         # Automatic priority assignment
         priority=predicted_priority,
+
+        # SLA tracking
+        created_at=created_at,
+        first_response_due_at=sla_deadlines["first_response_due_at"],
+        resolution_due_at=sla_deadlines["resolution_due_at"],
 
         # Human review tracking defaults
         needs_review=prediction["needs_review"],
@@ -163,6 +183,11 @@ def get_tickets(
         default=None,
         min_length=1,
         max_length=100
+    ),
+    sentiment: str | None = Query(
+        default=None,
+        min_length=1,
+        max_length=20
     ),
     needs_review: bool | None = None,
     skip: int = Query(default=0, ge=0),
@@ -204,6 +229,12 @@ def get_tickets(
     if category and category.strip():
         statement = statement.where(
             func.lower(Ticket.category) == category.strip().lower()
+        )
+
+    # Filter by sentiment (case-insensitive)
+    if sentiment and sentiment.strip():
+        statement = statement.where(
+            func.lower(Ticket.sentiment) == sentiment.strip().lower()
         )
 
     # Filter tickets requiring manual review
@@ -347,12 +378,31 @@ def update_ticket(
             status_code=404,
             detail="Ticket not found"
         )
-
+    
+    # Extract only the fields that were provided in the request
     update_data = ticket_data.model_dump(
         exclude_unset=True,
         exclude_none=True
     )
 
+    # Capture the requested status before applying updates
+    new_status = update_data.get("status")
+
+    # Record the first response timestamp
+    if (
+        new_status == TicketStatus.IN_PROGRESS
+        and ticket.first_responded_at is None
+    ):
+        ticket.first_responded_at = datetime.now(timezone.utc)
+
+    # Record the first resolution timestamp
+    if (
+        new_status == TicketStatus.RESOLVED
+        and ticket.resolved_at is None
+    ):
+        ticket.resolved_at = datetime.now(timezone.utc)
+
+    # Apply all requested ticket updates
     for key, value in update_data.items():
         setattr(ticket, key, value)
 

@@ -79,6 +79,9 @@ export default function TicketDetailsPage() {
     }
 
     try {
+      setLoading(true);
+      setError("");
+
       // First, retrieve the logged-in user's role.
       const userResponse = await fetch(`${API_URL}/api/v1/auth/me`, {
         headers: {
@@ -101,7 +104,6 @@ export default function TicketDetailsPage() {
 
       const userData = await userResponse.json();
       setUserRole(userData.role);
-      setError("");
 
       // Retrieve ticket details.
       const response = await fetch(
@@ -145,11 +147,7 @@ export default function TicketDetailsPage() {
   }, [ticketId, router]);
 
   useEffect(() => {
-    const timer = setTimeout(() => {
-      void loadTicket();
-    }, 0);
-
-    return () => clearTimeout(timer);
+    loadTicket();
   }, [loadTicket]);
 
   async function submitReview(e: React.FormEvent<HTMLFormElement>) {
@@ -478,7 +476,7 @@ export default function TicketDetailsPage() {
 
           <p className="text-xs text-slate-500 mt-4">
             The decision margin measures the difference between the
-            model&apos;s top two classification scores. It is not a
+            model's top two classification scores. It is not a
             calibrated probability or confidence percentage.
           </p>
         </section>
