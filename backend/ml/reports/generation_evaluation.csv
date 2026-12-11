@@ -1,0 +1,5 @@
+ticket_id,category,model,grounding_status,grounding_score,supported_sentences,total_sentences,cited_sources,unverified_numbers
+101,REFUND,groq:openai/gpt-oss-20b,partial,0.5084,8,16,Refund & Return Policy,
+102,SHIPPING,groq:openai/gpt-oss-20b,partial,0.634,4,6,Shipping & Delivery Policy,
+103,PAYMENT,groq:openai/gpt-oss-20b,grounded,0.7214,9,13,"Payment, Billing & Cancellation Policy",
+104,ACCOUNT,groq:openai/gpt-oss-20b,grounded,0.723,5,7,Account & Security Policy,

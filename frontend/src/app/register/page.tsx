@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { API_URL, setToken } from "@/lib/api";
+import { apiFetch } from "@/lib/api";
 import { CheckCircleIcon, SparklesIcon } from "@/components/Icons";
 
 export default function RegisterPage() {
@@ -33,20 +33,17 @@ export default function RegisterPage() {
     setLoading(true);
 
     try {
-      const registerResponse = await fetch(
-        `${API_URL}/api/v1/auth/register`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            full_name: fullName.trim(),
-            email: email.trim(),
-            password,
-          }),
-        }
-      );
+      const registerResponse = await apiFetch("/api/v1/auth/register", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          full_name: fullName.trim(),
+          email: email.trim(),
+          password,
+        }),
+      });
 
       const registerData = await registerResponse.json();
 
@@ -59,7 +56,7 @@ export default function RegisterPage() {
       formData.append("username", email.trim());
       formData.append("password", password);
 
-      const tokenResponse = await fetch(`${API_URL}/api/v1/auth/token`, {
+      const tokenResponse = await apiFetch("/api/v1/auth/token", {
         method: "POST",
         headers: {
           "Content-Type": "application/x-www-form-urlencoded",
@@ -68,8 +65,6 @@ export default function RegisterPage() {
       });
 
       if (tokenResponse.ok) {
-        const tokenData = await tokenResponse.json();
-        setToken(tokenData.access_token);
         router.push("/dashboard");
         return;
       }

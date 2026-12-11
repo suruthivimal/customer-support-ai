@@ -111,9 +111,20 @@ class TicketDraftGenerateRequest(BaseModel):
     extra_instructions: Optional[str] = Field(default=None, max_length=500)
 
 
+class DraftGroundingReport(BaseModel):
+    grounding_score: float
+    status: Literal["grounded", "partial", "ungrounded"]
+    supported_sentences: int
+    total_sentences: int
+    cited_sources: list[str]
+    unverified_numbers: list[str]
+    notes: list[str]
+
+
 class TicketDraftGenerateResponse(BaseModel):
     ticket: TicketResponse
     sources: list[KnowledgeChunkResult]
+    grounding: Optional[DraftGroundingReport] = None
 
 
 class TicketDraftDecisionRequest(BaseModel):

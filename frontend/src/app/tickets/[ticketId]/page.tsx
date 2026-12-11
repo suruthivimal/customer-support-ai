@@ -9,9 +9,10 @@ import {
   ClockIcon,
   SparklesIcon,
 } from "@/components/Icons";
-import { API_URL, clearToken, getToken } from "@/lib/api";
+import { apiFetch, logout } from "@/lib/api";
 import {
   CATEGORIES,
+  DraftGroundingReport,
   formatDate,
   formatLabel,
   getPriorityStyle,
@@ -56,24 +57,17 @@ export default function TicketDetailsPage() {
   const [decidingDraft, setDecidingDraft] = useState(false);
   const [draftError, setDraftError] = useState("");
   const [draftSuccess, setDraftSuccess] = useState("");
+  const [draftGrounding, setDraftGrounding] =
+    useState<DraftGroundingReport | null>(null);
 
   const isStaff = user?.role === "admin" || user?.role === "agent";
 
   const loadTicket = useCallback(async () => {
-    const token = getToken();
-
-    if (!token) {
-      router.replace("/");
-      return;
-    }
-
     try {
-      const userResponse = await fetch(`${API_URL}/api/v1/auth/me`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
+      const userResponse = await apiFetch("/api/v1/auth/me");
 
       if (userResponse.status === 401 || userResponse.status === 403) {
-        clearToken();
+        await logout();
         router.replace("/");
         return;
       }
@@ -85,12 +79,10 @@ export default function TicketDetailsPage() {
       const userData: User = await userResponse.json();
       setUser(userData);
 
-      const response = await fetch(`${API_URL}/api/v1/tickets/${ticketId}`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
+      const response = await apiFetch(`/api/v1/tickets/${ticketId}`);
 
       if (response.status === 401 || response.status === 403) {
-        clearToken();
+        await logout();
         router.replace("/");
         return;
       }
@@ -110,11 +102,8 @@ export default function TicketDetailsPage() {
       setError("");
 
       if (userData.role === "admin" || userData.role === "agent") {
-        const ctxRes = await fetch(
-          `${API_URL}/api/v1/tickets/${ticketId}/context?top_k=3`,
-          {
-            headers: { Authorization: `Bearer ${token}` },
-          }
+        const ctxRes = await apiFetch(
+          `/api/v1/tickets/${ticketId}/context?top_k=3`
         );
         if (ctxRes.ok) {
           const ctxData = await ctxRes.json();
@@ -137,16 +126,14 @@ export default function TicketDetailsPage() {
   }, [loadTicket]);
 
   async function handleStatusChange(newStatus: string) {
-    const token = getToken();
-    if (!token || !ticket) return;
+    if (!ticket) return;
 
     setUpdatingStatus(true);
     try {
-      const response = await fetch(`${API_URL}/api/v1/tickets/${ticket.id}`, {
+      const response = await apiFetch(`/api/v1/tickets/${ticket.id}`, {
         method: "PATCH",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({ status: newStatus }),
       });
@@ -164,12 +151,6 @@ export default function TicketDetailsPage() {
   async function submitReview(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
 
-    const token = getToken();
-    if (!token) {
-      router.replace("/");
-      return;
-    }
-
     if (!reviewCategory.trim()) {
       setReviewError("Please select a corrected category.");
       return;
@@ -180,24 +161,20 @@ export default function TicketDetailsPage() {
       setReviewError("");
       setReviewSuccess("");
 
-      const response = await fetch(
-        `${API_URL}/api/v1/tickets/${ticketId}/review`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({
-            category: reviewCategory,
-            reviewed_intent: reviewedIntent.trim() || null,
-            review_notes: reviewNotes.trim() || null,
-          }),
-        }
-      );
+      const response = await apiFetch(`/api/v1/tickets/${ticketId}/review`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          category: reviewCategory,
+          reviewed_intent: reviewedIntent.trim() || null,
+          review_notes: reviewNotes.trim() || null,
+        }),
+      });
 
       if (response.status === 401 || response.status === 403) {
-        clearToken();
+        await logout();
         router.replace("/");
         return;
       }
@@ -230,21 +207,19 @@ export default function TicketDetailsPage() {
   }
 
   async function handleGenerateDraft() {
-    const token = getToken();
-    if (!token || !ticket) return;
+    if (!ticket) return;
 
     setGeneratingDraft(true);
     setDraftError("");
     setDraftSuccess("");
 
     try {
-      const response = await fetch(
-        `${API_URL}/api/v1/tickets/${ticket.id}/draft-response`,
+      const response = await apiFetch(
+        `/api/v1/tickets/${ticket.id}/draft-response`,
         {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
           },
           body: JSON.stringify({
             top_k: 3,
@@ -264,6 +239,7 @@ export default function TicketDetailsPage() {
       if (Array.isArray(data.sources)) {
         setPolicyChunks(data.sources);
       }
+      setDraftGrounding(data.grounding ?? null);
       setDraftSuccess("Policy-grounded draft generated.");
     } catch (err) {
       setDraftError(
@@ -275,8 +251,7 @@ export default function TicketDetailsPage() {
   }
 
   async function handleDraftDecision(action: "approve" | "reject") {
-    const token = getToken();
-    if (!token || !ticket) return;
+    if (!ticket) return;
 
     setDecidingDraft(true);
     setDraftError("");
@@ -307,13 +282,12 @@ export default function TicketDetailsPage() {
         };
       }
 
-      const response = await fetch(
-        `${API_URL}/api/v1/tickets/${ticket.id}/draft-response/decision`,
+      const response = await apiFetch(
+        `/api/v1/tickets/${ticket.id}/draft-response/decision`,
         {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
           },
           body: JSON.stringify(payload),
         }
@@ -790,6 +764,47 @@ export default function TicketDetailsPage() {
 
           {(draftText || ticket.ai_draft_response) && (
             <div className="space-y-4">
+              {draftGrounding && (
+                <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="font-semibold text-slate-700">
+                        Faithfulness Check:
+                      </span>
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 font-semibold capitalize ${
+                          draftGrounding.status === "grounded"
+                            ? "bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-600/20"
+                            : draftGrounding.status === "partial"
+                              ? "bg-amber-50 text-amber-800 ring-1 ring-inset ring-amber-600/20"
+                              : "bg-rose-50 text-rose-700 ring-1 ring-inset ring-rose-600/20"
+                        }`}
+                      >
+                        {draftGrounding.status} (
+                        {Math.round(draftGrounding.grounding_score * 100)}%)
+                      </span>
+                    </div>
+                    <span className="text-slate-500">
+                      {draftGrounding.supported_sentences}/
+                      {draftGrounding.total_sentences} sentences grounded
+                    </span>
+                  </div>
+
+                  {draftGrounding.unverified_numbers.length > 0 && (
+                    <p className="mt-2 font-medium text-rose-700">
+                      Warning — unverified numbers/timelines:{" "}
+                      {draftGrounding.unverified_numbers.join(", ")}
+                    </p>
+                  )}
+
+                  {draftGrounding.notes.length > 0 && (
+                    <p className="mt-1 text-slate-500">
+                      {draftGrounding.notes.join(" ")}
+                    </p>
+                  )}
+                </div>
+              )}
+
               <textarea
                 value={draftText}
                 onChange={(e) => setDraftText(e.target.value)}

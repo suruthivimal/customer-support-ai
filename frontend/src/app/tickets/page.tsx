@@ -4,7 +4,8 @@ import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AppShell } from "@/components/AppShell";
 import { PlusIcon, SearchIcon } from "@/components/Icons";
-import { API_URL, clearToken, getToken } from "@/lib/api";
+import { PaginationBar } from "@/components/PaginationBar";
+import { apiFetch, logout } from "@/lib/api";
 import {
   CATEGORIES,
   formatLabel,
@@ -31,29 +32,34 @@ export default function TicketsPage() {
   const [status, setStatus] = useState("");
   const [sentiment, setSentiment] = useState("");
   const [needsReview, setNeedsReview] = useState("");
+  const [customerId, setCustomerId] = useState("");
+  const [page, setPage] = useState(0);
+  const [pageSize, setPageSize] = useState(20);
+  const [hasNext, setHasNext] = useState(false);
   const [queryInitialized, setQueryInitialized] = useState(false);
 
-  // Read optional initial query params (e.g., ?needs_review=true or ?status=open)
+  // Read optional initial query params (e.g., ?needs_review=true, ?status=open, ?category=REFUND)
   useEffect(() => {
     const timer = setTimeout(() => {
       const sp = new URLSearchParams(window.location.search);
+      const initialCategory = sp.get("category") ?? "";
+      const initialPriority = sp.get("priority") ?? "";
       const initialStatus = sp.get("status") ?? "";
+      const initialSentiment = sp.get("sentiment") ?? "";
       const initialNeedsReview = sp.get("needs_review") ?? "";
+      const initialCustomerId = sp.get("customer_id") ?? "";
+      if (initialCategory) setCategory(initialCategory);
+      if (initialPriority) setPriority(initialPriority);
       if (initialStatus) setStatus(initialStatus);
+      if (initialSentiment) setSentiment(initialSentiment);
       if (initialNeedsReview) setNeedsReview(initialNeedsReview);
+      if (initialCustomerId) setCustomerId(initialCustomerId);
       setQueryInitialized(true);
     }, 0);
     return () => clearTimeout(timer);
   }, []);
 
   const loadTickets = useCallback(async () => {
-    const token = getToken();
-
-    if (!token) {
-      router.replace("/");
-      return;
-    }
-
     setLoading(true);
     setError("");
 
@@ -64,23 +70,19 @@ export default function TicketsPage() {
     if (status) params.set("status", status);
     if (sentiment) params.set("sentiment", sentiment);
     if (needsReview) params.set("needs_review", needsReview);
-    params.set("limit", "100");
+    if (customerId) params.set("customer_id", customerId);
+    params.set("skip", String(page * pageSize));
+    params.set("limit", String(pageSize + 1));
 
     try {
       const [meResponse, ticketsResponse] = await Promise.all([
-        user
-          ? Promise.resolve(null)
-          : fetch(`${API_URL}/api/v1/auth/me`, {
-              headers: { Authorization: `Bearer ${token}` },
-            }),
-        fetch(`${API_URL}/api/v1/tickets/?${params.toString()}`, {
-          headers: { Authorization: `Bearer ${token}` },
-        }),
+        user ? Promise.resolve(null) : apiFetch("/api/v1/auth/me"),
+        apiFetch(`/api/v1/tickets/?${params.toString()}`),
       ]);
 
       if (meResponse) {
         if (meResponse.status === 401 || meResponse.status === 403) {
-          clearToken();
+          await logout();
           router.replace("/");
           return;
         }
@@ -90,7 +92,7 @@ export default function TicketsPage() {
       }
 
       if (ticketsResponse.status === 401 || ticketsResponse.status === 403) {
-        clearToken();
+        await logout();
         router.replace("/");
         return;
       }
@@ -101,13 +103,14 @@ export default function TicketsPage() {
 
       const data: Ticket[] = await ticketsResponse.json();
       setNowMs(Date.now());
-      setTickets(data);
+      setHasNext(data.length > pageSize);
+      setTickets(data.slice(0, pageSize));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong");
     } finally {
       setLoading(false);
     }
-  }, [router, user, search, category, priority, status, sentiment, needsReview]);
+  }, [router, user, search, category, priority, status, sentiment, needsReview, customerId, page, pageSize]);
 
   useEffect(() => {
     if (!queryInitialized) return;
@@ -119,18 +122,11 @@ export default function TicketsPage() {
   }, [queryInitialized, loadTickets]);
 
   async function updateStatus(ticketId: number, newStatus: string) {
-    const token = getToken();
-    if (!token) {
-      router.replace("/");
-      return;
-    }
-
     try {
-      const response = await fetch(`${API_URL}/api/v1/tickets/${ticketId}`, {
+      const response = await apiFetch(`/api/v1/tickets/${ticketId}`, {
         method: "PATCH",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({ status: newStatus }),
       });
@@ -148,7 +144,7 @@ export default function TicketsPage() {
 
   const isStaff = user?.role === "admin" || user?.role === "agent";
   const hasFilters = Boolean(
-    search || category || priority || status || sentiment || needsReview
+    search || category || priority || status || sentiment || needsReview || customerId
   );
 
   return (
@@ -166,12 +162,31 @@ export default function TicketsPage() {
               type="text"
               placeholder="Search by ticket title or description..."
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setPage(0);
+              }}
               className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2.5 pl-10 pr-4 text-sm text-slate-900 outline-none transition focus:border-indigo-500 focus:bg-white focus:ring-3 focus:ring-indigo-100"
             />
           </div>
 
           <div className="flex items-center gap-2.5">
+            {customerId && (
+              <span className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-700">
+                Customer #{customerId}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCustomerId("");
+                    setPage(0);
+                  }}
+                  className="ml-1 text-indigo-500 hover:text-indigo-900"
+                  aria-label="Clear customer filter"
+                >
+                  ×
+                </button>
+              </span>
+            )}
             {hasFilters && (
               <button
                 onClick={() => {
@@ -181,6 +196,8 @@ export default function TicketsPage() {
                   setStatus("");
                   setSentiment("");
                   setNeedsReview("");
+                  setCustomerId("");
+                  setPage(0);
                 }}
                 className="rounded-xl border border-slate-200 px-3.5 py-2.5 text-xs font-semibold text-slate-600 transition hover:bg-slate-50"
               >
@@ -201,7 +218,10 @@ export default function TicketsPage() {
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
           <select
             value={category}
-            onChange={(e) => setCategory(e.target.value)}
+            onChange={(e) => {
+              setCategory(e.target.value);
+              setPage(0);
+            }}
             className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 outline-none focus:border-indigo-500"
           >
             <option value="">All Categories</option>
@@ -214,7 +234,10 @@ export default function TicketsPage() {
 
           <select
             value={priority}
-            onChange={(e) => setPriority(e.target.value)}
+            onChange={(e) => {
+              setPriority(e.target.value);
+              setPage(0);
+            }}
             className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 outline-none focus:border-indigo-500"
           >
             <option value="">All Priorities</option>
@@ -226,7 +249,10 @@ export default function TicketsPage() {
 
           <select
             value={status}
-            onChange={(e) => setStatus(e.target.value)}
+            onChange={(e) => {
+              setStatus(e.target.value);
+              setPage(0);
+            }}
             className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 outline-none focus:border-indigo-500"
           >
             <option value="">All Statuses</option>
@@ -238,7 +264,10 @@ export default function TicketsPage() {
 
           <select
             value={sentiment}
-            onChange={(e) => setSentiment(e.target.value)}
+            onChange={(e) => {
+              setSentiment(e.target.value);
+              setPage(0);
+            }}
             className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 outline-none focus:border-indigo-500"
           >
             <option value="">All Sentiments</option>
@@ -249,7 +278,10 @@ export default function TicketsPage() {
 
           <select
             value={needsReview}
-            onChange={(e) => setNeedsReview(e.target.value)}
+            onChange={(e) => {
+              setNeedsReview(e.target.value);
+              setPage(0);
+            }}
             className="col-span-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 outline-none focus:border-indigo-500 sm:col-span-1"
           >
             <option value="">All Review States</option>
@@ -433,6 +465,20 @@ export default function TicketsPage() {
             </table>
           </div>
         )}
+
+        <PaginationBar
+          page={page}
+          pageSize={pageSize}
+          itemCount={tickets.length}
+          hasNext={hasNext}
+          loading={loading}
+          label="tickets"
+          onPageChange={setPage}
+          onPageSizeChange={(nextSize) => {
+            setPageSize(nextSize);
+            setPage(0);
+          }}
+        />
       </section>
     </AppShell>
   );

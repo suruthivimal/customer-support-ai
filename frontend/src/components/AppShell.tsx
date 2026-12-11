@@ -2,15 +2,17 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { clearToken } from "@/lib/api";
+import { logout } from "@/lib/api";
 import { User } from "@/lib/types";
 import {
   BookOpenIcon,
+  ClipboardCheckIcon,
   DashboardIcon,
   LogoutIcon,
   PlusIcon,
   SparklesIcon,
   TicketIcon,
+  UsersIcon,
 } from "./Icons";
 
 interface AppShellProps {
@@ -24,8 +26,8 @@ export function AppShell({ title, subtitle, user, children }: AppShellProps) {
   const pathname = usePathname();
   const router = useRouter();
 
-  function handleLogout() {
-    clearToken();
+  async function handleLogout() {
+    await logout();
     router.replace("/");
   }
 
@@ -34,9 +36,23 @@ export function AppShell({ title, subtitle, user, children }: AppShellProps) {
   const navItems = [
     { href: "/dashboard", label: "Dashboard", icon: DashboardIcon },
     { href: "/tickets", label: "Tickets", icon: TicketIcon },
+    ...(isStaff
+      ? [
+          {
+            href: "/review-queue",
+            label: "Review Queue",
+            icon: ClipboardCheckIcon,
+          },
+        ]
+      : []),
     { href: "/tickets/new", label: "New Ticket", icon: PlusIcon },
     ...(isStaff
       ? [
+          {
+            href: "/customers",
+            label: "Customers",
+            icon: UsersIcon,
+          },
           {
             href: "/knowledge-base",
             label: "Knowledge Base",
@@ -119,15 +135,20 @@ export function AppShell({ title, subtitle, user, children }: AppShellProps) {
         </div>
 
         {/* Mobile navigation */}
-        <div className="flex items-center gap-1 border-t border-slate-100 px-4 py-2 sm:hidden">
+        <div className="flex items-center gap-1 overflow-x-auto border-t border-slate-100 px-4 py-2 sm:hidden">
           {navItems.map((item) => {
             const Icon = item.icon;
-            const isActive = pathname === item.href;
+            const isActive =
+              item.href === "/tickets"
+                ? pathname === "/tickets" ||
+                  (pathname.startsWith("/tickets/") &&
+                    pathname !== "/tickets/new")
+                : pathname === item.href;
             return (
               <Link
                 key={item.href}
                 href={item.href}
-                className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium ${
+                className={`flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-medium ${
                   isActive
                     ? "bg-indigo-50 text-indigo-700"
                     : "text-slate-600 hover:bg-slate-100"

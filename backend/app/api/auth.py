@@ -3,6 +3,7 @@ from fastapi import (
     APIRouter,
     Depends,
     HTTPException,
+    Response,
     status
 )
 
@@ -31,7 +32,14 @@ from app.core.security import (
     create_access_token
 )
 
+from app.core.config import (
+    ACCESS_TOKEN_EXPIRE_MINUTES,
+    AUTH_COOKIE_NAME,
+    AUTH_COOKIE_SAMESITE,
+    AUTH_COOKIE_SECURE,
+)
 from app.core.dependencies import get_current_active_user
+from app.core.rate_limit import rate_limit_login
 
 
 router = APIRouter()
@@ -99,7 +107,7 @@ def register_user(
         )
 
 
-# User login
+# User login (rate-limited; sets HttpOnly cookie and returns Bearer token)
 @router.post(
     "/token",
     response_model=TokenResponse
@@ -109,7 +117,9 @@ def login(
         OAuth2PasswordRequestForm,
         Depends()
     ],
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    response: Response = None,
+    _: None = Depends(rate_limit_login),
 ):
 
     email = form_data.username.lower()
@@ -138,10 +148,34 @@ def login(
 
     access_token = create_access_token(user.id)
 
+    if response is not None:
+        response.set_cookie(
+            key=AUTH_COOKIE_NAME,
+            value=access_token,
+            httponly=True,
+            secure=AUTH_COOKIE_SECURE,
+            samesite=AUTH_COOKIE_SAMESITE,
+            max_age=ACCESS_TOKEN_EXPIRE_MINUTES * 60,
+            path="/",
+        )
+
     return {
         "access_token": access_token,
         "token_type": "bearer"
     }
+
+
+# Logout and clear HttpOnly auth cookie
+@router.post("/logout")
+def logout(response: Response):
+    response.delete_cookie(
+        key=AUTH_COOKIE_NAME,
+        httponly=True,
+        secure=AUTH_COOKIE_SECURE,
+        samesite=AUTH_COOKIE_SAMESITE,
+        path="/",
+    )
+    return {"message": "Logged out successfully"}
 
 
 # Get current logged-in user

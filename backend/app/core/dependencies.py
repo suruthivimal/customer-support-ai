@@ -8,6 +8,7 @@ from jwt.exceptions import InvalidTokenError
 from fastapi import (
     Depends,
     HTTPException,
+    Request,
     status
 )
 
@@ -19,21 +20,24 @@ from app.database import get_db
 
 from app.core.config import (
     SECRET_KEY,
-    ALGORITHM
+    ALGORITHM,
+    AUTH_COOKIE_NAME,
 )
 
 from app.models.user import User
 
 
-# Extract bearer token from Authorization header
+# Extract bearer token from Authorization header (or fall back to HttpOnly cookie)
 oauth2_scheme = OAuth2PasswordBearer(
-    tokenUrl="/api/v1/auth/token"
+    tokenUrl="/api/v1/auth/token",
+    auto_error=False,
 )
 
 
 # Authenticate the current user
 def get_current_user(
-    token: Annotated[str, Depends(oauth2_scheme)],
+    request: Request,
+    token: Annotated[str | None, Depends(oauth2_scheme)],
     db: Session = Depends(get_db)
 ):
 
@@ -43,10 +47,14 @@ def get_current_user(
         headers={"WWW-Authenticate": "Bearer"}
     )
 
+    resolved_token = token or request.cookies.get(AUTH_COOKIE_NAME)
+    if not resolved_token:
+        raise credentials_exception
+
     try:
 
         payload = jwt.decode(
-            token,
+            resolved_token,
             SECRET_KEY,
             algorithms=[ALGORITHM]
         )

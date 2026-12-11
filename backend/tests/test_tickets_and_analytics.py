@@ -1,4 +1,5 @@
 import unittest
+from datetime import datetime, timedelta, timezone
 
 from fastapi import HTTPException
 from sqlalchemy import create_engine
@@ -163,6 +164,81 @@ class TestTicketsAndAnalytics(unittest.TestCase):
         self.db.commit()
         queue = get_review_queue(skip=0, limit=20, db=self.db, current_user=self.agent_user)
         self.assertIn(t2.id, [t.id for t in queue])
+
+        # Verify review-queue ordering: highest priority first, then oldest first
+        t_low_old = create_ticket(
+            TicketCreate(
+                title="Low priority older question",
+                description="Just wondering about shipping options.",
+                customer_id=self.c1.id,
+            ),
+            current_user=self.agent_user,
+            db=self.db,
+        )
+        t_urgent_new = create_ticket(
+            TicketCreate(
+                title="URGENT: double charge on card",
+                description="My card was charged twice right now!",
+                customer_id=self.c1.id,
+            ),
+            current_user=self.agent_user,
+            db=self.db,
+        )
+        t_urgent_old = create_ticket(
+            TicketCreate(
+                title="URGENT: account locked",
+                description="Unauthorized login detected on my account.",
+                customer_id=self.c2.id,
+            ),
+            current_user=self.agent_user,
+            db=self.db,
+        )
+        now = datetime.now(timezone.utc)
+        t_low_old.priority = TicketPriority.LOW
+        t_low_old.needs_review = True
+        t_low_old.created_at = now - timedelta(hours=5)
+
+        t_urgent_old.priority = TicketPriority.URGENT
+        t_urgent_old.needs_review = True
+        t_urgent_old.created_at = now - timedelta(hours=3)
+
+        t_urgent_new.priority = TicketPriority.URGENT
+        t_urgent_new.needs_review = True
+        t_urgent_new.created_at = now - timedelta(minutes=10)
+
+        t2.priority = TicketPriority.MEDIUM
+        t2.created_at = now - timedelta(hours=1)
+        t1.needs_review = False
+        self.db.commit()
+
+        ordered_queue = get_review_queue(
+            skip=0, limit=20, db=self.db, current_user=self.agent_user
+        )
+        self.assertEqual(
+            [t.id for t in ordered_queue],
+            [t_urgent_old.id, t_urgent_new.id, t2.id, t_low_old.id],
+        )
+
+        # Staff can filter tickets by customer_id
+        c2_tickets = get_tickets(
+            current_user=self.agent_user,
+            search=None,
+            status=None,
+            priority=None,
+            category=None,
+            sentiment=None,
+            needs_review=None,
+            customer_id=self.c2.id,
+            skip=0,
+            limit=20,
+            db=self.db,
+        )
+        self.assertEqual({t.customer_id for t in c2_tickets}, {self.c2.id})
+
+        # Clean up extra tickets from review queue test before analytics count check
+        for extra in (t_low_old, t_urgent_new, t_urgent_old):
+            self.db.delete(extra)
+        self.db.commit()
 
         reviewed = review_ticket(
             t2.id,

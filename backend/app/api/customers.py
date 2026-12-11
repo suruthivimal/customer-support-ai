@@ -1,6 +1,8 @@
-from fastapi import APIRouter, Depends, HTTPException
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from app.core.dependencies import require_roles
 
@@ -19,6 +21,7 @@ router = APIRouter(
 
 
 # Create customer
+@router.post("", response_model=CustomerResponse, status_code=201, include_in_schema=False)
 @router.post("/", response_model=CustomerResponse, status_code=201)
 def create_customer(
     customer_data: CustomerCreate,
@@ -51,15 +54,28 @@ def create_customer(
     return customer
 
 
-# Get all customers
+# Get all customers with optional search and pagination
+@router.get("", response_model=list[CustomerResponse], include_in_schema=False)
 @router.get("/", response_model=list[CustomerResponse])
 def get_customers(
+    search: Annotated[str | None, Query(min_length=1, max_length=200)] = None,
+    skip: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
     db: Session = Depends(get_db)
 ):
+    statement = select(Customer)
 
-    return db.scalars(
-        select(Customer).order_by(Customer.id)
-    ).all()
+    if search and search.strip():
+        search_term = f"%{search.strip()}%"
+        statement = statement.where(
+            or_(
+                Customer.full_name.ilike(search_term),
+                Customer.email.ilike(search_term),
+            )
+        )
+
+    statement = statement.order_by(Customer.id).offset(skip).limit(limit)
+    return db.scalars(statement).all()
 
 
 # Get customer by ID

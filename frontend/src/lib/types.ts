@@ -86,6 +86,16 @@ export interface KnowledgeSearchResponse {
   results: KnowledgeChunkResult[];
 }
 
+export interface DraftGroundingReport {
+  grounding_score: number;
+  status: "grounded" | "partial" | "ungrounded";
+  supported_sentences: number;
+  total_sentences: number;
+  cited_sources: string[];
+  unverified_numbers: string[];
+  notes: string[];
+}
+
 export const CATEGORIES = [
   "ACCOUNT",
   "CANCEL",

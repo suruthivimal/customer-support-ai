@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { API_URL, setToken } from "@/lib/api";
+import { apiFetch } from "@/lib/api";
 import { CheckCircleIcon, SparklesIcon } from "@/components/Icons";
 
 export default function Home() {
@@ -24,7 +24,7 @@ export default function Home() {
       formData.append("username", email);
       formData.append("password", password);
 
-      const response = await fetch(`${API_URL}/api/v1/auth/token`, {
+      const response = await apiFetch("/api/v1/auth/token", {
         method: "POST",
         headers: {
           "Content-Type": "application/x-www-form-urlencoded",
@@ -38,7 +38,6 @@ export default function Home() {
         throw new Error(data.detail || "Login failed");
       }
 
-      setToken(data.access_token);
       router.push("/dashboard");
     } catch (err) {
       setError(

@@ -28,6 +28,39 @@ from app.schemas.knowledge_base import (
 
 router = APIRouter()
 
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB
+_UPLOAD_CHUNK_SIZE = 1024 * 1024  # 1 MB
+
+
+def _read_upload_with_limit(
+    file: UploadFile, max_bytes: int = MAX_UPLOAD_BYTES
+) -> bytes:
+    """Read an uploaded file in chunks, aborting with 413 if it exceeds max_bytes."""
+    if file.size is not None and file.size > max_bytes:
+        limit_mb = max_bytes // (1024 * 1024)
+        raise HTTPException(
+            status_code=413,
+            detail=f"File exceeds maximum allowed size of {limit_mb} MB.",
+        )
+
+    chunks: list[bytes] = []
+    total_bytes = 0
+
+    while True:
+        chunk = file.file.read(_UPLOAD_CHUNK_SIZE)
+        if not chunk:
+            break
+        total_bytes += len(chunk)
+        if total_bytes > max_bytes:
+            limit_mb = max_bytes // (1024 * 1024)
+            raise HTTPException(
+                status_code=413,
+                detail=f"File exceeds maximum allowed size of {limit_mb} MB.",
+            )
+        chunks.append(chunk)
+
+    return b"".join(chunks)
+
 
 def _serialize_document(doc: Document, chunk_count: int) -> DocumentResponse:
     return DocumentResponse(
@@ -45,14 +78,14 @@ def _serialize_document(doc: Document, chunk_count: int) -> DocumentResponse:
 
 
 @router.post("/documents", response_model=DocumentResponse, status_code=201)
-async def upload_document(
+def upload_document(
     current_user: Annotated[User, Depends(require_roles("admin", "agent"))],
     file: UploadFile = File(...),
     title: str = Form(..., min_length=2, max_length=200),
     category: str | None = Form(default=None, max_length=100),
     db: Session = Depends(get_db),
 ):
-    raw_bytes = await file.read()
+    raw_bytes = _read_upload_with_limit(file)
 
     try:
         extracted = extract_text(

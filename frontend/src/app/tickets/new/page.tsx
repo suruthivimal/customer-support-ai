@@ -8,7 +8,7 @@ import {
   CheckCircleIcon,
   SparklesIcon,
 } from "@/components/Icons";
-import { API_URL, clearToken, getToken } from "@/lib/api";
+import { apiFetch, logout } from "@/lib/api";
 import { Customer, User } from "@/lib/types";
 
 export default function NewTicketPage() {
@@ -25,22 +25,11 @@ export default function NewTicketPage() {
   const [error, setError] = useState("");
 
   const loadContext = useCallback(async () => {
-    const token = getToken();
-
-    if (!token) {
-      router.replace("/");
-      return;
-    }
-
     try {
-      const userRes = await fetch(`${API_URL}/api/v1/auth/me`, {
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
-      });
+      const userRes = await apiFetch("/api/v1/auth/me");
 
       if (userRes.status === 401 || userRes.status === 403) {
-        clearToken();
+        await logout();
         router.replace("/");
         return;
       }
@@ -53,16 +42,20 @@ export default function NewTicketPage() {
       setUser(userData);
 
       if (userData.role === "admin" || userData.role === "agent") {
-        const custRes = await fetch(`${API_URL}/api/v1/customers/`, {
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
-        });
+        const custRes = await apiFetch("/api/v1/customers/?limit=100");
 
         if (custRes.ok) {
           const custList: Customer[] = await custRes.json();
           setCustomers(custList);
-          if (custList.length > 0) {
+          const requestedCustomerId = new URLSearchParams(
+            window.location.search
+          ).get("customer_id");
+          if (
+            requestedCustomerId &&
+            custList.some((c) => String(c.id) === requestedCustomerId)
+          ) {
+            setCustomerId(requestedCustomerId);
+          } else if (custList.length > 0) {
             setCustomerId(String(custList[0].id));
           }
         }
@@ -88,12 +81,6 @@ export default function NewTicketPage() {
     event.preventDefault();
     setError("");
 
-    const token = getToken();
-    if (!token) {
-      router.replace("/");
-      return;
-    }
-
     const isStaff = user?.role === "admin" || user?.role === "agent";
 
     if (isStaff && !customerId) {
@@ -117,11 +104,10 @@ export default function NewTicketPage() {
         payload.customer_id = Number(customerId);
       }
 
-      const response = await fetch(`${API_URL}/api/v1/tickets/`, {
+      const response = await apiFetch("/api/v1/tickets/", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify(payload),
       });

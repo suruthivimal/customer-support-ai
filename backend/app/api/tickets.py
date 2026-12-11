@@ -11,7 +11,7 @@ from fastapi import (
 )
 
 from sqlalchemy.orm import Session
-from sqlalchemy import select, or_, func
+from sqlalchemy import case, func, or_, select
 
 from app.database import get_db
 
@@ -40,6 +40,7 @@ from app.core.dependencies import (
     require_roles
 )
 
+from app.rag.evaluation import evaluate_draft_grounding
 from app.rag.generation import generate_ticket_reply
 from app.rag.retrieval import search_chunks
 
@@ -54,6 +55,7 @@ router = APIRouter()
 
 
 # Create ticket with automatic ML classification
+@router.post("", response_model=TicketResponse, status_code=201, include_in_schema=False)
 @router.post("/", response_model=TicketResponse, status_code=201)
 def create_ticket(
     ticket_data: TicketCreate,
@@ -173,6 +175,7 @@ def create_ticket(
 
 
 # Retrieve tickets with search, filters, and pagination
+@router.get("", response_model=list[TicketResponse], include_in_schema=False)
 @router.get("/", response_model=list[TicketResponse])
 def get_tickets(
     current_user: Annotated[
@@ -197,6 +200,7 @@ def get_tickets(
         max_length=20
     ),
     needs_review: bool | None = None,
+    customer_id: Annotated[int | None, Query(ge=1)] = None,
     skip: int = Query(default=0, ge=0),
     limit: int = Query(default=20, ge=1, le=100),
     db: Session = Depends(get_db)
@@ -208,6 +212,8 @@ def get_tickets(
         statement = statement.where(
             Ticket.customer_id == current_user.customer_id
         )
+    elif customer_id is not None:
+        statement = statement.where(Ticket.customer_id == customer_id)
 
     # Search in ticket title and description
     if search and search.strip():
@@ -261,7 +267,7 @@ def get_tickets(
     return db.scalars(statement).all()
 
 
-# Retrieve tickets that still require human review
+# Retrieve tickets that still require human review (highest priority, oldest first)
 @router.get("/review-queue", response_model=list[TicketResponse])
 def get_review_queue(
     skip: int = Query(default=0, ge=0),
@@ -271,13 +277,21 @@ def get_review_queue(
         require_roles("admin", "agent")
     )
 ):
+    priority_rank = case(
+        (Ticket.priority == TicketPriority.URGENT, 0),
+        (Ticket.priority == TicketPriority.HIGH, 1),
+        (Ticket.priority == TicketPriority.MEDIUM, 2),
+        (Ticket.priority == TicketPriority.LOW, 3),
+        else_=4,
+    )
+
     tickets = db.scalars(
         select(Ticket)
         .where(
             Ticket.needs_review.is_(True),
             Ticket.is_reviewed.is_(False)
         )
-        .order_by(Ticket.created_at.desc())
+        .order_by(priority_rank.asc(), Ticket.created_at.asc(), Ticket.id.asc())
         .offset(skip)
         .limit(limit)
     ).all()
@@ -394,6 +408,12 @@ def generate_draft_response(
         extra_instructions=req.extra_instructions,
     )
 
+    grounding = evaluate_draft_grounding(
+        generated["draft"],
+        chunks,
+        ticket=ticket,
+    )
+
     ticket.ai_draft_response = generated["draft"]
     ticket.ai_draft_status = "pending"
     ticket.ai_draft_model = generated["model"]
@@ -402,7 +422,11 @@ def generate_draft_response(
     db.commit()
     db.refresh(ticket)
 
-    return TicketDraftGenerateResponse(ticket=ticket, sources=chunks)
+    return TicketDraftGenerateResponse(
+        ticket=ticket,
+        sources=chunks,
+        grounding=grounding,
+    )
 
 
 # Approve, edit, or reject an AI draft response - Admin and Agent only

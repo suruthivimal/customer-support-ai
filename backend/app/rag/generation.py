@@ -7,8 +7,11 @@ import httpx
 SYSTEM_PROMPT = (
     "You are an experienced, empathetic e-commerce customer support specialist. "
     "Write a clear, helpful, customer-ready reply strictly grounded in the provided "
-    "company policy excerpts. Do not invent policy rules, deadlines, or promises "
-    "that are not supported by the context. Keep the tone respectful and concise."
+    "company policy excerpts. Do not invent policy rules, deadlines, phone numbers, "
+    "URLs, or promises that are not supported by the context (never use placeholder "
+    "numbers like 800-555-1234). Mention the relevant policy document name when "
+    "stating rules, use '-' bullet points instead of numbered lists, and keep the "
+    "tone respectful and concise."
 )
 
 
@@ -152,7 +155,12 @@ def _call_openai_compatible(
         )
         response.raise_for_status()
         data = response.json()
-        return data["choices"][0]["message"]["content"].strip()
+        content = (data["choices"][0]["message"].get("content") or "").strip()
+        # Strip reasoning blocks if a reasoning-capable model emits them
+        content = re.sub(r"<think>.*?</think>", "", content, flags=re.DOTALL).strip()
+        if not content:
+            raise ValueError("LLM returned an empty response.")
+        return content
 
 
 def _call_gemini(*, api_key: str, model: str, prompt: str) -> str:
@@ -212,7 +220,7 @@ def generate_ticket_reply(
 
             if provider == "groq" or (provider == "auto" and groq_key):
                 if groq_key:
-                    model = model_override or "llama-3.1-8b-instant"
+                    model = model_override or "openai/gpt-oss-20b"
                     text = _call_openai_compatible(
                         base_url="https://api.groq.com/openai/v1",
                         api_key=groq_key,

@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from app.models.ticket import TicketPriority, TicketStatus
 from app.services.priority_engine import assess_priority, predict_priority
 from app.services.sla_engine import calculate_sla_deadlines, evaluate_ticket_sla
+from ml.src.sentiment_predictor import predict_sentiment
 
 
 class TestPriorityAndSLA(unittest.TestCase):
@@ -80,4 +81,20 @@ class TestPriorityAndSLA(unittest.TestCase):
         self.assertEqual(
             evaluate_ticket_sla(met, now=base + timedelta(hours=12))["overall"],
             "met",
+        )
+
+    def test_transformer_sentiment_on_support_messages(self):
+        self.assertEqual(
+            predict_sentiment("Thank you so much for resolving my issue quickly!")["sentiment"],
+            "positive",
+        )
+        self.assertEqual(
+            predict_sentiment("What payment methods do you accept on your store?")["sentiment"],
+            "neutral",
+        )
+        self.assertEqual(
+            predict_sentiment(
+                "Could you please help? I was charged twice and still have not received my refund."
+            )["sentiment"],
+            "negative",
         )

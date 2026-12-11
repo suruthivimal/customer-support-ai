@@ -1,0 +1,3 @@
+Provider,Support_24_Acc,Support_24_MacroF1,TweetEval_Sample_Acc,TweetEval_Sample_MacroF1,Load_Sec,TweetEval_Sec,Support_Sec
+sklearn,0.875,0.8704,0.5992,0.6038,0.35,0.61,0.046
+transformer,1.0,1.0,0.7442,0.7466,7.45,35.29,0.66

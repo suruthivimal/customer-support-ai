@@ -1,3 +1,5 @@
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, Depends
 from sqlalchemy import select, func
 from sqlalchemy.orm import Session
@@ -101,15 +103,24 @@ def get_ticket_analytics(
         else:
             sentiment_counts["unknown"] = count
 
-    # 6. Evaluate SLA compliance across tickets
-    sla_tickets = db.scalars(select(Ticket)).all()
+    # 6. Evaluate SLA compliance across tickets (project only SLA/status columns)
+    sla_rows = db.execute(
+        select(
+            Ticket.first_response_due_at,
+            Ticket.first_responded_at,
+            Ticket.resolution_due_at,
+            Ticket.resolved_at,
+            Ticket.status,
+        )
+    ).all()
     sla_counts = {
         "on_track": 0,
         "breached": 0,
         "met": 0,
     }
-    for ticket in sla_tickets:
-        sla_status = evaluate_ticket_sla(ticket)["overall"]
+    eval_now = datetime.now(timezone.utc)
+    for row in sla_rows:
+        sla_status = evaluate_ticket_sla(row, now=eval_now)["overall"]
         sla_counts[sla_status] = sla_counts.get(sla_status, 0) + 1
 
     # 7. Count tickets requiring human review

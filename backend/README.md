@@ -68,12 +68,13 @@ backend/
 │   ├── data/                    # Bitext raw/processed + TweetEval sentiment splits
 │   ├── models/                  # hierarchical_intent_classifier.pkl, sentiment_classifier.pkl, etc.
 │   ├── notebooks/               # 01 through 07 EDA, training, generalization & sentiment
-│   ├── reports/                 # model_comparison.csv, rag_evaluation.csv
+│   ├── reports/                 # model_comparison.csv, rag_evaluation.csv, sentiment_comparison.csv
 │   ├── src/
 │   │   ├── predictor.py         # Hierarchical intent/category predictor + review margin flag
-│   │   └── sentiment_predictor.py # TweetEval LinearSVC sentiment predictor
+│   │   └── sentiment_predictor.py # RoBERTa 3-class sentiment predictor (with LinearSVC fallback)
 │   ├── evaluate_prediction_quality.py
 │   ├── evaluate_rag.py
+│   ├── evaluate_sentiment.py
 │   ├── inspect_model.py
 │   ├── test_predictor.py
 │   └── test_sentiment.py
@@ -172,7 +173,9 @@ python -m scripts.seed_knowledge_base
 ## Machine Learning & RAG Evaluation (`ml/`)
 
 * **Intent & Category (`01`–`06`, `predictor.py`):** Word + Char TF-IDF + `LinearSVC` bundled in `hierarchical_intent_classifier.pkl` (99.91% clean test accuracy; 74.92% accuracy on unseen-intent generalization; 63.46% on 52 custom OOD messages with negation preservation).
-* **Sentiment (`07_sentiment_analysis.ipynb`, `sentiment_predictor.py`):** Word TF-IDF + `LinearSVC(C=0.1)` trained on TweetEval (60.48% accuracy, 0.5969 Macro F1 on 12,284 test tweets).
+* **Sentiment (`07_sentiment_analysis.ipynb`, `sentiment_predictor.py`, `evaluate_sentiment.py` → `ml/reports/sentiment_comparison.csv`):**
+  * `sklearn` (`LinearSVC`): 87.50% Support (24 msgs) | 59.92% TweetEval (1,200 sample)
+  * `transformer` (`cardiffnlp/twitter-roberta-base-sentiment-latest`): **100.00%** Support (24 msgs) | **74.42%** TweetEval (1,200 sample)
 * **RAG Retrieval Benchmark (`evaluate_rag.py` → `ml/reports/rag_evaluation.csv`):**
   * `hashing-word-char-384`: 75.00% Hit@1 | 87.50% Hit@3 | 0.8021 MRR@3 | 75.00% Fact Recall@3
   * `all-MiniLM-L6-v2`: **100.00% Hit@1** | **100.00% Hit@3** | **1.0000 MRR@3** | **100.00% Fact Recall@3**
@@ -181,7 +184,7 @@ python -m scripts.seed_knowledge_base
 
 ## Automated Tests (`tests/`)
 
-Run all 12 unit & integration tests (in-memory SQLite, compatible with both `unittest` and `pytest`):
+Run all 13 unit & integration tests (in-memory SQLite, compatible with both `unittest` and `pytest`):
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```

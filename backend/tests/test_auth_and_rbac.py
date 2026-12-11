@@ -126,3 +126,24 @@ class TestAuthAndRBAC(unittest.TestCase):
                 db=self.db,
             )
         self.assertEqual(dup_ctx.exception.status_code, 409)
+
+        # Pagination and search on get_customers
+        c2 = create_customer(
+            customer_data=CustomerCreate(
+                full_name="Carol Support", email="carol@example.com"
+            ),
+            db=self.db,
+        )
+        c3 = create_customer(
+            customer_data=CustomerCreate(
+                full_name="Dave Enterprise", email="dave@example.com"
+            ),
+            db=self.db,
+        )
+        page1 = get_customers(skip=0, limit=2, db=self.db)
+        page2 = get_customers(skip=2, limit=2, db=self.db)
+        self.assertEqual([c.id for c in page1], [created.id, c2.id])
+        self.assertEqual([c.id for c in page2], [c3.id])
+
+        filtered = get_customers(search="carol", skip=0, limit=10, db=self.db)
+        self.assertEqual([c.id for c in filtered], [c2.id])

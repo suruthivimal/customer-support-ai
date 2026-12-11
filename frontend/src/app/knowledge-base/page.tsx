@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AppShell } from "@/components/AppShell";
 import { BookOpenIcon, SearchIcon, TrashIcon } from "@/components/Icons";
-import { API_URL, clearToken, getToken } from "@/lib/api";
+import { apiFetch, logout } from "@/lib/api";
 import {
   CATEGORIES,
   formatDate,
@@ -40,19 +40,11 @@ export default function KnowledgeBasePage() {
   const [searchResults, setSearchResults] = useState<KnowledgeChunkResult[] | null>(null);
 
   const loadKnowledgeBase = useCallback(async () => {
-    const token = getToken();
-    if (!token) {
-      router.replace("/");
-      return;
-    }
-
     try {
-      const userRes = await fetch(`${API_URL}/api/v1/auth/me`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
+      const userRes = await apiFetch("/api/v1/auth/me");
 
       if (userRes.status === 401 || userRes.status === 403) {
-        clearToken();
+        await logout();
         router.replace("/");
         return;
       }
@@ -70,9 +62,7 @@ export default function KnowledgeBasePage() {
         return;
       }
 
-      const docsRes = await fetch(`${API_URL}/api/v1/knowledge-base/documents`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
+      const docsRes = await apiFetch("/api/v1/knowledge-base/documents");
 
       if (!docsRes.ok) {
         throw new Error("Unable to load knowledge base documents.");
@@ -99,12 +89,6 @@ export default function KnowledgeBasePage() {
     setUploadError("");
     setUploadSuccess("");
 
-    const token = getToken();
-    if (!token) {
-      router.replace("/");
-      return;
-    }
-
     setUploading(true);
     try {
       let response: Response;
@@ -113,32 +97,30 @@ export default function KnowledgeBasePage() {
         if (!file) {
           throw new Error("Please choose a .txt, .md, or .pdf file.");
         }
+        if (file.size > 10 * 1024 * 1024) {
+          throw new Error("File exceeds maximum allowed size of 10 MB.");
+        }
         const formData = new FormData();
         formData.append("title", title.trim());
         if (category) formData.append("category", category);
         formData.append("file", file);
 
-        response = await fetch(`${API_URL}/api/v1/knowledge-base/documents`, {
+        response = await apiFetch("/api/v1/knowledge-base/documents", {
           method: "POST",
-          headers: { Authorization: `Bearer ${token}` },
           body: formData,
         });
       } else {
-        response = await fetch(
-          `${API_URL}/api/v1/knowledge-base/documents/text`,
-          {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              Authorization: `Bearer ${token}`,
-            },
-            body: JSON.stringify({
-              title: title.trim(),
-              category: category || null,
-              content: textContent.trim(),
-            }),
-          }
-        );
+        response = await apiFetch("/api/v1/knowledge-base/documents/text", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            title: title.trim(),
+            category: category || null,
+            content: textContent.trim(),
+          }),
+        });
       }
 
       const data = await response.json();
@@ -165,14 +147,10 @@ export default function KnowledgeBasePage() {
   }
 
   async function handleDelete(docId: number) {
-    const token = getToken();
-    if (!token) return;
-
-    const response = await fetch(
-      `${API_URL}/api/v1/knowledge-base/documents/${docId}`,
+    const response = await apiFetch(
+      `/api/v1/knowledge-base/documents/${docId}`,
       {
         method: "DELETE",
-        headers: { Authorization: `Bearer ${token}` },
       }
     );
 
@@ -185,16 +163,12 @@ export default function KnowledgeBasePage() {
   }
 
   async function handleReindex() {
-    const token = getToken();
-    if (!token) return;
-
     setReindexing(true);
     setUploadError("");
     setUploadSuccess("");
     try {
-      const response = await fetch(`${API_URL}/api/v1/knowledge-base/reindex`, {
+      const response = await apiFetch("/api/v1/knowledge-base/reindex", {
         method: "POST",
-        headers: { Authorization: `Bearer ${token}` },
       });
       const data = await response.json();
       if (!response.ok) {
@@ -215,16 +189,12 @@ export default function KnowledgeBasePage() {
     e.preventDefault();
     if (!searchQuery.trim()) return;
 
-    const token = getToken();
-    if (!token) return;
-
     setSearching(true);
     try {
-      const response = await fetch(`${API_URL}/api/v1/knowledge-base/search`, {
+      const response = await apiFetch("/api/v1/knowledge-base/search", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
           query: searchQuery.trim(),
@@ -343,7 +313,7 @@ export default function KnowledgeBasePage() {
             {mode === "file" ? (
               <div>
                 <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                  Policy File (.txt, .md, .pdf)
+                  Policy File (.txt, .md, .pdf — max 10 MB)
                 </label>
                 <input
                   ref={fileInputRef}

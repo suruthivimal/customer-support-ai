@@ -1,15 +1,21 @@
+import io
+import os
 import unittest
+from unittest.mock import patch
 
-from fastapi import HTTPException
+from fastapi import HTTPException, UploadFile
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from app.api.knowledge_base import (
+    MAX_UPLOAD_BYTES,
+    _read_upload_with_limit,
     create_text_document,
     delete_document,
     list_documents,
     reindex_knowledge_base,
     search_knowledge_base,
+    upload_document,
 )
 from app.api.tickets import (
     create_ticket,
@@ -21,6 +27,7 @@ from app.database import Base
 from app.models.customer import Customer
 from app.models.ticket import TicketStatus
 from app.models.user import User
+from app.rag.evaluation import evaluate_draft_grounding
 from app.rag.ingestion import chunk_text, extract_text
 from app.schemas.knowledge_base import DocumentTextCreate, KnowledgeSearchRequest
 from app.schemas.ticket import (
@@ -177,18 +184,33 @@ class TestKnowledgeBaseRAG(unittest.TestCase):
             db=self.db,
         )
 
-        draft_res = generate_draft_response(
-            ticket.id,
-            current_user=self.agent,
-            payload=TicketDraftGenerateRequest(
-                top_k=3, extra_instructions="Ask for a photo of the damaged item."
-            ),
-            db=self.db,
-        )
+        with patch.dict(os.environ, {"LLM_PROVIDER": "template"}):
+            draft_res = generate_draft_response(
+                ticket.id,
+                current_user=self.agent,
+                payload=TicketDraftGenerateRequest(
+                    top_k=3, extra_instructions="Ask for a photo of the damaged item."
+                ),
+                db=self.db,
+            )
         self.assertEqual(draft_res.ticket.ai_draft_status, "pending")
         self.assertIn("Refund Policy", draft_res.ticket.ai_draft_response)
         self.assertIn("Ask for a photo", draft_res.ticket.ai_draft_response)
         self.assertGreaterEqual(len(draft_res.sources), 1)
+        self.assertIsNotNone(draft_res.grounding)
+        self.assertEqual(draft_res.grounding.status, "grounded")
+        self.assertEqual(draft_res.grounding.unverified_numbers, [])
+
+        # Hallucinated timeline not present in policy chunks should be flagged
+        hallucinated = evaluate_draft_grounding(
+            "Hello, per Refund Policy you will receive a 99% bonus credit in 45 business days.",
+            [s.model_dump() for s in draft_res.sources],
+            ticket=ticket,
+        )
+        self.assertTrue(
+            {"99%", "45"}.issubset(set(hallucinated["unverified_numbers"]))
+        )
+        self.assertNotEqual(hallucinated["status"], "grounded")
 
         # Reject draft
         rejected = decide_draft_response(
@@ -233,3 +255,25 @@ class TestKnowledgeBaseRAG(unittest.TestCase):
         replaced = seed_documents(self.db, replace=True)
         self.assertEqual(replaced["replaced"], 4)
         self.assertEqual(replaced["created"], 4)
+
+    def test_upload_file_size_limit(self):
+        small_upload = UploadFile(
+            file=io.BytesIO(b"Valid refund policy within 30 calendar days."),
+            filename="policy.md",
+        )
+        created = upload_document(
+            current_user=self.agent,
+            file=small_upload,
+            title="Small Policy",
+            category="REFUND",
+            db=self.db,
+        )
+        self.assertEqual(created.title, "Small Policy")
+
+        oversized_upload = UploadFile(
+            file=io.BytesIO(b"x" * (MAX_UPLOAD_BYTES + 1)),
+            filename="huge.txt",
+        )
+        with self.assertRaises(HTTPException) as ctx:
+            _read_upload_with_limit(oversized_upload)
+        self.assertEqual(ctx.exception.status_code, 413)
