@@ -162,6 +162,43 @@ class Ticket(Base):
         nullable=True
     )
 
+    # AI draft & agent response tracking
+    ai_draft_response: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True
+    )
+
+    ai_draft_status: Mapped[str | None] = mapped_column(
+        String(20),
+        nullable=True
+    )
+
+    ai_draft_model: Mapped[str | None] = mapped_column(
+        String(100),
+        nullable=True
+    )
+
+    ai_draft_generated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True
+    )
+
+    final_response: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True
+    )
+
+    responded_by_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True
+    )
+
+    responded_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True
+    )
+
     # Timestamps
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -183,4 +220,8 @@ class Ticket(Base):
 
     reviewer: Mapped["User | None"] = relationship(
         foreign_keys=[reviewed_by_user_id]
+    )
+
+    responder: Mapped["User | None"] = relationship(
+        foreign_keys=[responded_by_user_id]
     )

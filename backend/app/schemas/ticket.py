@@ -1,10 +1,11 @@
 
 from datetime import datetime
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import BaseModel, Field, ConfigDict
 
 from app.models.ticket import TicketStatus, TicketPriority
+from app.schemas.knowledge_base import KnowledgeChunkResult
 
 
 class TicketCreate(BaseModel):
@@ -90,7 +91,32 @@ class TicketResponse(BaseModel):
     resolution_due_at: Optional[datetime] = None
     resolved_at: Optional[datetime] = None
 
+    # AI draft & agent response tracking
+    ai_draft_response: Optional[str] = None
+    ai_draft_status: Optional[str] = None
+    ai_draft_model: Optional[str] = None
+    ai_draft_generated_at: Optional[datetime] = None
+    final_response: Optional[str] = None
+    responded_by_user_id: Optional[int] = None
+    responded_at: Optional[datetime] = None
+
     created_at: datetime
     updated_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class TicketDraftGenerateRequest(BaseModel):
+    top_k: int = Field(default=3, ge=1, le=10)
+    extra_instructions: Optional[str] = Field(default=None, max_length=500)
+
+
+class TicketDraftGenerateResponse(BaseModel):
+    ticket: TicketResponse
+    sources: list[KnowledgeChunkResult]
+
+
+class TicketDraftDecisionRequest(BaseModel):
+    action: Literal["approve", "edit", "reject"]
+    edited_response: Optional[str] = Field(default=None, max_length=5000)
+    new_status: Optional[TicketStatus] = None

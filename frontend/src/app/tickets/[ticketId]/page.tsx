@@ -1,77 +1,66 @@
-
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
-
-interface Ticket {
-  id: number;
-  title: string;
-  description: string;
-  customer_id: number;
-
-  category: string | null;
-  predicted_category: string | null;
-  predicted_intent: string | null;
-  prediction_margin: number | null;
-
-  reviewed_intent: string | null;
-  is_reviewed: boolean;
-  reviewed_by_user_id: number | null;
-  reviewed_at: string | null;
-  review_notes: string | null;
-
-  needs_review: boolean;
-
-  status: string;
-  priority: string;
-
-  created_at: string;
-  updated_at: string;
-}
-
-const API_URL = process.env.NEXT_PUBLIC_API_URL;
-
-const CATEGORIES = [
-  "ACCOUNT",
-  "CANCEL",
-  "CONTACT",
-  "DELIVERY",
-  "FEEDBACK",
-  "INVOICE",
-  "ORDER",
-  "PAYMENT",
-  "REFUND",
-  "SHIPPING",
-  "SUBSCRIPTION",
-];
+import { AppShell } from "@/components/AppShell";
+import {
+  ArrowLeftIcon,
+  BookOpenIcon,
+  ClockIcon,
+  SparklesIcon,
+} from "@/components/Icons";
+import { API_URL, clearToken, getToken } from "@/lib/api";
+import {
+  CATEGORIES,
+  formatDate,
+  formatLabel,
+  getPriorityStyle,
+  getSentimentStyle,
+  getStatusStyle,
+  getTicketSlaBadge,
+  KnowledgeChunkResult,
+  Ticket,
+  User,
+} from "@/lib/types";
 
 export default function TicketDetailsPage() {
   const router = useRouter();
   const params = useParams<{ ticketId: string }>();
-
   const ticketId = params.ticketId;
 
+  const [user, setUser] = useState<User | null>(null);
   const [ticket, setTicket] = useState<Ticket | null>(null);
+  const [nowMs, setNowMs] = useState<number>(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-
-  // Logged-in user's role
-  const [userRole, setUserRole] = useState("");
 
   // Human review form
   const [reviewCategory, setReviewCategory] = useState("");
   const [reviewedIntent, setReviewedIntent] = useState("");
   const [reviewNotes, setReviewNotes] = useState("");
-
   const [reviewing, setReviewing] = useState(false);
   const [reviewError, setReviewError] = useState("");
   const [reviewSuccess, setReviewSuccess] = useState("");
 
-  const isStaff = userRole === "admin" || userRole === "agent";
+  // Staff status quick-update
+  const [updatingStatus, setUpdatingStatus] = useState(false);
+
+  // RAG policy context
+  const [policyChunks, setPolicyChunks] = useState<KnowledgeChunkResult[]>([]);
+
+  // AI Draft Response assistant
+  const [draftText, setDraftText] = useState("");
+  const [extraInstructions, setExtraInstructions] = useState("");
+  const [draftNextStatus, setDraftNextStatus] = useState("in_progress");
+  const [generatingDraft, setGeneratingDraft] = useState(false);
+  const [decidingDraft, setDecidingDraft] = useState(false);
+  const [draftError, setDraftError] = useState("");
+  const [draftSuccess, setDraftSuccess] = useState("");
+
+  const isStaff = user?.role === "admin" || user?.role === "agent";
 
   const loadTicket = useCallback(async () => {
-    const token = sessionStorage.getItem("access_token");
+    const token = getToken();
 
     if (!token) {
       router.replace("/");
@@ -79,21 +68,12 @@ export default function TicketDetailsPage() {
     }
 
     try {
-      setLoading(true);
-      setError("");
-
-      // First, retrieve the logged-in user's role.
       const userResponse = await fetch(`${API_URL}/api/v1/auth/me`, {
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
+        headers: { Authorization: `Bearer ${token}` },
       });
 
-      if (
-        userResponse.status === 401 ||
-        userResponse.status === 403
-      ) {
-        sessionStorage.removeItem("access_token");
+      if (userResponse.status === 401 || userResponse.status === 403) {
+        clearToken();
         router.replace("/");
         return;
       }
@@ -102,24 +82,15 @@ export default function TicketDetailsPage() {
         throw new Error("Unable to verify the logged-in user.");
       }
 
-      const userData = await userResponse.json();
-      setUserRole(userData.role);
+      const userData: User = await userResponse.json();
+      setUser(userData);
 
-      // Retrieve ticket details.
-      const response = await fetch(
-        `${API_URL}/api/v1/tickets/${ticketId}`,
-        {
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
-        }
-      );
+      const response = await fetch(`${API_URL}/api/v1/tickets/${ticketId}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
 
-      if (
-        response.status === 401 ||
-        response.status === 403
-      ) {
-        sessionStorage.removeItem("access_token");
+      if (response.status === 401 || response.status === 403) {
+        clearToken();
         router.replace("/");
         return;
       }
@@ -128,33 +99,72 @@ export default function TicketDetailsPage() {
         if (response.status === 404) {
           throw new Error("Ticket not found.");
         }
-
         throw new Error("Unable to load ticket details.");
       }
 
       const data: Ticket = await response.json();
+      setNowMs(Date.now());
       setTicket(data);
       setReviewCategory(data.category || "");
+      setDraftText(data.ai_draft_response || "");
+      setError("");
+
+      if (userData.role === "admin" || userData.role === "agent") {
+        const ctxRes = await fetch(
+          `${API_URL}/api/v1/tickets/${ticketId}/context?top_k=3`,
+          {
+            headers: { Authorization: `Bearer ${token}` },
+          }
+        );
+        if (ctxRes.ok) {
+          const ctxData = await ctxRes.json();
+          setPolicyChunks(ctxData.results ?? []);
+        }
+      }
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : "Something went wrong."
-      );
+      setError(err instanceof Error ? err.message : "Something went wrong.");
     } finally {
       setLoading(false);
     }
   }, [ticketId, router]);
 
   useEffect(() => {
-    loadTicket();
+    const timer = setTimeout(() => {
+      void loadTicket();
+    }, 0);
+
+    return () => clearTimeout(timer);
   }, [loadTicket]);
+
+  async function handleStatusChange(newStatus: string) {
+    const token = getToken();
+    if (!token || !ticket) return;
+
+    setUpdatingStatus(true);
+    try {
+      const response = await fetch(`${API_URL}/api/v1/tickets/${ticket.id}`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ status: newStatus }),
+      });
+
+      if (response.ok) {
+        const updated: Ticket = await response.json();
+        setNowMs(Date.now());
+        setTicket(updated);
+      }
+    } finally {
+      setUpdatingStatus(false);
+    }
+  }
 
   async function submitReview(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
 
-    const token = sessionStorage.getItem("access_token");
-
+    const token = getToken();
     if (!token) {
       router.replace("/");
       return;
@@ -187,15 +197,13 @@ export default function TicketDetailsPage() {
       );
 
       if (response.status === 401 || response.status === 403) {
-        sessionStorage.removeItem("access_token");
+        clearToken();
         router.replace("/");
         return;
       }
 
       if (response.status === 409) {
-        throw new Error(
-          "This ticket has already been reviewed."
-        );
+        throw new Error("This ticket has already been reviewed.");
       }
 
       const responseData = await response.json();
@@ -206,12 +214,8 @@ export default function TicketDetailsPage() {
         );
       }
 
-      // Update the ticket with the response from the backend.
       setTicket(responseData);
-
       setReviewSuccess("Human review submitted successfully.");
-
-      // Clear the form.
       setReviewedIntent("");
       setReviewNotes("");
     } catch (err) {
@@ -225,470 +229,807 @@ export default function TicketDetailsPage() {
     }
   }
 
-  function logout() {
-    sessionStorage.removeItem("access_token");
-    router.replace("/");
-  }
+  async function handleGenerateDraft() {
+    const token = getToken();
+    if (!token || !ticket) return;
 
-  function formatDate(value: string | null) {
-    if (!value) return "Not available";
+    setGeneratingDraft(true);
+    setDraftError("");
+    setDraftSuccess("");
 
-    const date = new Date(value);
+    try {
+      const response = await fetch(
+        `${API_URL}/api/v1/tickets/${ticket.id}/draft-response`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            top_k: 3,
+            extra_instructions: extraInstructions.trim() || null,
+          }),
+        }
+      );
 
-    if (Number.isNaN(date.getTime())) {
-      return "Not available";
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data.detail || "Unable to generate AI draft.");
+      }
+
+      setNowMs(Date.now());
+      setTicket(data.ticket);
+      setDraftText(data.ticket.ai_draft_response || "");
+      if (Array.isArray(data.sources)) {
+        setPolicyChunks(data.sources);
+      }
+      setDraftSuccess("Policy-grounded draft generated.");
+    } catch (err) {
+      setDraftError(
+        err instanceof Error ? err.message : "Failed to generate draft."
+      );
+    } finally {
+      setGeneratingDraft(false);
     }
-
-    return date.toLocaleString();
   }
 
-  function formatLabel(value: string | null) {
-    if (!value) return "Not available";
+  async function handleDraftDecision(action: "approve" | "reject") {
+    const token = getToken();
+    if (!token || !ticket) return;
 
-    return value.replaceAll("_", " ");
-  }
+    setDecidingDraft(true);
+    setDraftError("");
+    setDraftSuccess("");
 
-  function getStatusStyle(status: string) {
-    switch (status) {
-      case "resolved":
-        return "bg-green-100 text-green-700";
-      case "closed":
-        return "bg-slate-200 text-slate-700";
-      case "in_progress":
-        return "bg-blue-100 text-blue-700";
-      default:
-        return "bg-yellow-100 text-yellow-700";
+    try {
+      const original = (ticket.ai_draft_response || "").trim();
+      const current = draftText.trim();
+
+      let payload: {
+        action: "approve" | "edit" | "reject";
+        edited_response?: string;
+        new_status?: string;
+      };
+
+      if (action === "reject") {
+        payload = { action: "reject" };
+      } else if (current && current !== original) {
+        payload = {
+          action: "edit",
+          edited_response: current,
+          ...(draftNextStatus ? { new_status: draftNextStatus } : {}),
+        };
+      } else {
+        payload = {
+          action: "approve",
+          ...(draftNextStatus ? { new_status: draftNextStatus } : {}),
+        };
+      }
+
+      const response = await fetch(
+        `${API_URL}/api/v1/tickets/${ticket.id}/draft-response/decision`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify(payload),
+        }
+      );
+
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data.detail || "Unable to record draft decision.");
+      }
+
+      setNowMs(Date.now());
+      setTicket(data);
+      setDraftSuccess(
+        action === "reject"
+          ? "Draft marked as rejected."
+          : payload.action === "edit"
+            ? "Edited response approved and saved."
+            : "AI draft approved and saved."
+      );
+    } catch (err) {
+      setDraftError(
+        err instanceof Error ? err.message : "Failed to submit decision."
+      );
+    } finally {
+      setDecidingDraft(false);
     }
   }
 
-  function getPriorityStyle(priority: string) {
-    switch (priority) {
-      case "urgent":
-        return "bg-red-100 text-red-700";
-      case "high":
-        return "bg-orange-100 text-orange-700";
-      case "medium":
-        return "bg-yellow-100 text-yellow-700";
-      default:
-        return "bg-green-100 text-green-700";
+  function getDeadlineBadge(
+    dueValue: string | null,
+    completedValue: string | null,
+    ticketStatus: string
+  ) {
+    if (!dueValue) {
+      return {
+        label: "Not set",
+        style: "bg-slate-100 text-slate-600 ring-1 ring-inset ring-slate-500/20",
+      };
     }
+    const dueMs = new Date(dueValue).getTime();
+    if (completedValue) {
+      const doneMs = new Date(completedValue).getTime();
+      return doneMs <= dueMs
+        ? {
+            label: "Met",
+            style:
+              "bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-600/20",
+          }
+        : {
+            label: "Breached",
+            style: "bg-rose-50 text-rose-700 ring-1 ring-inset ring-rose-600/20",
+          };
+    }
+    if (ticketStatus === "resolved" || ticketStatus === "closed") {
+      return {
+        label: "Completed",
+        style:
+          "bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-600/20",
+      };
+    }
+    return nowMs > dueMs
+      ? {
+          label: "Breached",
+          style: "bg-rose-50 text-rose-700 ring-1 ring-inset ring-rose-600/20",
+        }
+      : {
+          label: "On Track",
+          style:
+            "bg-indigo-50 text-indigo-700 ring-1 ring-inset ring-indigo-600/20",
+        };
   }
 
   if (loading) {
     return (
-      <main className="min-h-screen bg-slate-50 flex items-center justify-center">
-        <p className="text-slate-600">Loading ticket details...</p>
-      </main>
+      <AppShell title="Ticket Details" subtitle="Loading ticket record...">
+        <div className="space-y-4">
+          <div className="h-44 animate-pulse rounded-2xl border border-slate-200 bg-white" />
+          <div className="h-44 animate-pulse rounded-2xl border border-slate-200 bg-white" />
+        </div>
+      </AppShell>
     );
   }
 
   if (error || !ticket) {
     return (
-      <main className="min-h-screen bg-slate-50 p-6">
-        <div className="max-w-3xl mx-auto bg-white rounded-xl shadow-sm p-8">
-          <h1 className="text-xl font-bold text-red-600">
+      <AppShell title="Ticket Details" user={user}>
+        <div className="mx-auto max-w-2xl rounded-2xl border border-rose-200 bg-white p-8 shadow-xs">
+          <h2 className="text-lg font-bold text-rose-600">
             Unable to display ticket
-          </h1>
-
-          <p className="text-slate-600 mt-3">
+          </h2>
+          <p className="mt-2 text-sm text-slate-600">
             {error || "Ticket not found."}
           </p>
-
           <button
             onClick={() => router.push("/tickets")}
-            className="mt-6 bg-blue-600 text-white px-5 py-2 rounded-lg hover:bg-blue-700"
+            className="mt-5 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700"
           >
             Back to Tickets
           </button>
         </div>
-      </main>
+      </AppShell>
     );
   }
 
+  const overallSla = getTicketSlaBadge(ticket, nowMs);
+  const marginPct =
+    ticket.prediction_margin !== null
+      ? Math.min(100, Math.max(0, Math.round((ticket.prediction_margin / 1.5) * 100)))
+      : 0;
+
   return (
-    <main className="min-h-screen bg-slate-50">
-      {/* Header */}
-      <header className="bg-white border-b border-slate-200">
-        <div className="max-w-7xl mx-auto px-6 py-4 flex flex-wrap justify-between items-center gap-4">
-          <div>
-            <h1 className="text-xl font-bold text-slate-900">
-              Customer Support AI
-            </h1>
-            <p className="text-sm text-slate-500">
-              Ticket Details
-            </p>
-          </div>
+    <AppShell
+      title={`Ticket #${ticket.id}: ${ticket.title}`}
+      subtitle={`Created ${formatDate(ticket.created_at)} · Customer #${ticket.customer_id}`}
+      user={user}
+    >
+      {/* Top breadcrumb + quick actions */}
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
+        <button
+          onClick={() => router.push("/tickets")}
+          className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-indigo-600"
+        >
+          <ArrowLeftIcon className="h-3.5 w-3.5" />
+          Back to Ticket Queue
+        </button>
 
-          <div className="flex gap-3">
-            <button
-              onClick={() => router.push("/tickets")}
-              className="px-4 py-2 rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-100"
+        <div className="flex flex-wrap items-center gap-2.5">
+          {isStaff ? (
+            <select
+              value={ticket.status}
+              disabled={updatingStatus}
+              onChange={(e) => handleStatusChange(e.target.value)}
+              className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 outline-none focus:border-indigo-500 disabled:opacity-60"
             >
-              All Tickets
-            </button>
-
-            <button
-              onClick={() => router.push("/dashboard")}
-              className="px-4 py-2 rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-100"
-            >
-              Dashboard
-            </button>
-
-            <button
-              onClick={logout}
-              className="px-4 py-2 rounded-lg bg-red-600 text-white hover:bg-red-700"
-            >
-              Logout
-            </button>
-          </div>
-        </div>
-      </header>
-
-      <div className="max-w-7xl mx-auto p-6">
-        {/* Ticket heading */}
-        <div className="flex flex-wrap justify-between items-start gap-4 mb-6">
-          <div>
-            <p className="text-sm text-slate-500">
-              Ticket #{ticket.id}
-            </p>
-
-            <h2 className="text-3xl font-bold text-slate-900 mt-1">
-              {ticket.title}
-            </h2>
-
-            <p className="text-sm text-slate-500 mt-2">
-              Created: {formatDate(ticket.created_at)}
-            </p>
-          </div>
-
-          <div className="flex gap-2 flex-wrap">
+              <option value="open">Status: Open</option>
+              <option value="in_progress">Status: In Progress</option>
+              <option value="resolved">Status: Resolved</option>
+              <option value="closed">Status: Closed</option>
+            </select>
+          ) : (
             <span
-              className={`px-3 py-1 rounded-full text-sm font-medium ${getStatusStyle(ticket.status)}`}
+              className={`rounded-full px-3 py-1 text-xs font-semibold capitalize ${getStatusStyle(ticket.status)}`}
             >
               {formatLabel(ticket.status)}
             </span>
+          )}
 
-            <span
-              className={`px-3 py-1 rounded-full text-sm font-medium ${getPriorityStyle(ticket.priority)}`}
-            >
-              {formatLabel(ticket.priority)} priority
-            </span>
+          <span
+            className={`rounded-full px-3 py-1 text-xs font-semibold capitalize ${getPriorityStyle(ticket.priority)}`}
+          >
+            {formatLabel(ticket.priority)} priority
+          </span>
+
+          <span
+            className={`rounded-full px-3 py-1 text-xs font-semibold ${overallSla.style}`}
+          >
+            SLA: {overallSla.label}
+          </span>
+        </div>
+      </div>
+
+      {/* Ticket Information */}
+      <section className="mb-6 rounded-2xl border border-slate-200/90 bg-white p-6 shadow-xs">
+        <h2 className="mb-4 text-base font-semibold text-slate-900">
+          Ticket Information
+        </h2>
+
+        <div className="grid grid-cols-2 gap-5 md:grid-cols-4">
+          <div>
+            <p className="text-xs font-medium text-slate-500">Customer ID</p>
+            <p className="mt-1 text-sm font-semibold text-slate-900">
+              #{ticket.customer_id}
+            </p>
+          </div>
+          <div>
+            <p className="text-xs font-medium text-slate-500">
+              Active Category
+            </p>
+            <p className="mt-1 text-sm font-semibold text-slate-900">
+              {ticket.category || "Not classified"}
+            </p>
+          </div>
+          <div>
+            <p className="text-xs font-medium text-slate-500">Created At</p>
+            <p className="mt-1 text-sm font-medium text-slate-800">
+              {formatDate(ticket.created_at)}
+            </p>
+          </div>
+          <div>
+            <p className="text-xs font-medium text-slate-500">Last Updated</p>
+            <p className="mt-1 text-sm font-medium text-slate-800">
+              {formatDate(ticket.updated_at)}
+            </p>
           </div>
         </div>
 
-        {/* Ticket information */}
-        <section className="bg-white rounded-xl shadow-sm p-6 mb-6">
-          <h3 className="text-lg font-semibold text-slate-900 mb-4">
-            Ticket Information
-          </h3>
+        <div className="mt-5 border-t border-slate-100 pt-5">
+          <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">
+            Customer Message
+          </p>
+          <p className="whitespace-pre-wrap text-sm leading-7 text-slate-800">
+            {ticket.description}
+          </p>
+        </div>
+      </section>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            <div>
-              <p className="text-sm text-slate-500">Customer ID</p>
-              <p className="font-medium text-slate-900">
-                {ticket.customer_id}
-              </p>
-            </div>
-
-            <div>
-              <p className="text-sm text-slate-500">Current Category</p>
-              <p className="font-medium text-slate-900">
-                {ticket.category || "Not classified"}
-              </p>
-            </div>
-
-            <div>
-              <p className="text-sm text-slate-500">Ticket Status</p>
-              <p className="font-medium text-slate-900">
-                {formatLabel(ticket.status)}
-              </p>
-            </div>
-
-            <div>
-              <p className="text-sm text-slate-500">Priority</p>
-              <p className="font-medium text-slate-900">
-                {formatLabel(ticket.priority)}
-              </p>
-            </div>
+      {/* ML Classification */}
+      <section className="mb-6 rounded-2xl border border-slate-200/90 bg-white p-6 shadow-xs">
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <SparklesIcon className="h-4 w-4 text-indigo-600" />
+            <h2 className="text-base font-semibold text-slate-900">
+              ML Classification &amp; Signals
+            </h2>
           </div>
 
-          <div className="mt-6 border-t pt-5">
-            <p className="text-sm text-slate-500 mb-2">
-              Description
-            </p>
+          <span
+            className={`rounded-full px-3 py-1 text-xs font-semibold ${
+              ticket.needs_review
+                ? "bg-amber-50 text-amber-800 ring-1 ring-inset ring-amber-600/20"
+                : "bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-600/20"
+            }`}
+          >
+            {ticket.needs_review
+              ? "Flagged for human review"
+              : "High-confidence prediction"}
+          </span>
+        </div>
 
-            <p className="text-slate-800 whitespace-pre-wrap leading-7">
-              {ticket.description}
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-4">
+            <p className="text-xs font-medium text-slate-500">
+              Predicted Category
+            </p>
+            <p className="mt-2 text-lg font-bold text-indigo-700">
+              {ticket.predicted_category || "Not available"}
             </p>
           </div>
-        </section>
 
-        {/* ML prediction */}
-        <section className="bg-white rounded-xl shadow-sm p-6 mb-6">
-          <div className="flex flex-wrap justify-between items-center gap-3 mb-5">
-            <h3 className="text-lg font-semibold text-slate-900">
-              ML Classification
-            </h3>
-
-            <span
-              className={`px-3 py-1 rounded-full text-sm font-medium ${
-                ticket.needs_review
-                  ? "bg-yellow-100 text-yellow-800"
-                  : "bg-green-100 text-green-800"
-              }`}
-            >
-              {ticket.needs_review
-                ? "Flagged for review"
-                : "Not flagged for review"}
-            </span>
+          <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-4">
+            <p className="text-xs font-medium text-slate-500">
+              Predicted Intent
+            </p>
+            <p className="mt-2 break-words text-base font-semibold capitalize text-slate-900">
+              {formatLabel(ticket.predicted_intent)}
+            </p>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-            <div className="bg-slate-50 rounded-lg p-4">
-              <p className="text-sm text-slate-500">
-                Predicted Category
-              </p>
-              <p className="text-xl font-bold text-blue-700 mt-2">
-                {ticket.predicted_category || "Not available"}
-              </p>
-            </div>
+          <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-4">
+            <p className="text-xs font-medium text-slate-500">
+              Customer Sentiment
+            </p>
+            <p className="mt-2">
+              <span
+                className={`inline-block rounded-full px-3 py-1 text-xs font-semibold capitalize ${getSentimentStyle(ticket.sentiment)}`}
+              >
+                {ticket.sentiment || "Not available"}
+              </span>
+            </p>
+          </div>
 
-            <div className="bg-slate-50 rounded-lg p-4">
-              <p className="text-sm text-slate-500">
-                Predicted Intent
-              </p>
-              <p className="text-lg font-semibold text-slate-900 mt-2 break-words">
-                {formatLabel(ticket.predicted_intent)}
-              </p>
-            </div>
-
-            <div className="bg-slate-50 rounded-lg p-4">
-              <p className="text-sm text-slate-500">
+          <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-4">
+            <div className="flex items-center justify-between">
+              <p className="text-xs font-medium text-slate-500">
                 Decision Margin
               </p>
-              <p className="text-xl font-bold text-slate-900 mt-2">
-                {ticket.prediction_margin !== null
-                  ? ticket.prediction_margin.toFixed(4)
-                  : "Not available"}
-              </p>
+              <span className="text-[11px] font-medium text-slate-400">
+                Min 0.75
+              </span>
+            </div>
+            <p className="mt-2 font-mono text-lg font-bold text-slate-900">
+              {ticket.prediction_margin !== null
+                ? ticket.prediction_margin.toFixed(4)
+                : "Not available"}
+            </p>
+            <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+              <div
+                className={`h-full rounded-full ${
+                  (ticket.prediction_margin ?? 0) >= 0.75
+                    ? "bg-emerald-500"
+                    : "bg-amber-500"
+                }`}
+                style={{ width: `${marginPct}%` }}
+              />
             </div>
           </div>
+        </div>
 
-          <p className="text-xs text-slate-500 mt-4">
-            The decision margin measures the difference between the
-            model's top two classification scores. It is not a
-            calibrated probability or confidence percentage.
-          </p>
-        </section>
+        <p className="mt-4 text-xs text-slate-500">
+          The decision margin measures the gap between the LinearSVC
+          model&apos;s top two class scores (tickets below 0.75 are queued for
+          review).
+        </p>
+      </section>
 
-        {/* Human review */}
-        <section className="bg-white rounded-xl shadow-sm p-6 mb-6">
-          <div className="flex flex-wrap justify-between items-center gap-3 mb-5">
-            <h3 className="text-lg font-semibold text-slate-900">
-              Human Review
-            </h3>
+      {/* SLA Tracking */}
+      <section className="mb-6 rounded-2xl border border-slate-200/90 bg-white p-6 shadow-xs">
+        <div className="mb-4 flex items-center gap-2">
+          <ClockIcon className="h-4 w-4 text-indigo-600" />
+          <h2 className="text-base font-semibold text-slate-900">
+            SLA Tracking
+          </h2>
+        </div>
 
-            <span
-              className={`px-3 py-1 rounded-full text-sm font-medium ${
-                ticket.is_reviewed
-                  ? "bg-green-100 text-green-800"
-                  : "bg-yellow-100 text-yellow-800"
-              }`}
-            >
-              {ticket.is_reviewed
-                ? "Review completed"
-                : "Awaiting review"}
-            </span>
+        <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+          <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-4">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-sm font-semibold text-slate-800">
+                First Response SLA
+              </p>
+              {(() => {
+                const badge = getDeadlineBadge(
+                  ticket.first_response_due_at,
+                  ticket.first_responded_at,
+                  ticket.status
+                );
+                return (
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${badge.style}`}
+                  >
+                    {badge.label}
+                  </span>
+                );
+              })()}
+            </div>
+            <p className="mt-3 text-xs text-slate-600">
+              <span className="font-medium text-slate-500">Due:</span>{" "}
+              {formatDate(ticket.first_response_due_at)}
+            </p>
+            <p className="mt-1 text-xs text-slate-600">
+              <span className="font-medium text-slate-500">Responded:</span>{" "}
+              {formatDate(ticket.first_responded_at)}
+            </p>
           </div>
 
-          {ticket.is_reviewed ? (
-            <>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                <div>
-                  <p className="text-sm text-slate-500">
-                    Corrected Category
-                  </p>
-                  <p className="font-semibold text-slate-900 mt-1">
-                    {ticket.category || "Not available"}
-                  </p>
-                </div>
-
-                <div>
-                  <p className="text-sm text-slate-500">
-                    Reviewed Intent
-                  </p>
-                  <p className="font-semibold text-slate-900 mt-1">
-                    {formatLabel(ticket.reviewed_intent)}
-                  </p>
-                </div>
-
-                <div>
-                  <p className="text-sm text-slate-500">
-                    Reviewed By (User ID)
-                  </p>
-                  <p className="font-semibold text-slate-900 mt-1">
-                    {ticket.reviewed_by_user_id ?? "Not available"}
-                  </p>
-                </div>
-
-                <div>
-                  <p className="text-sm text-slate-500">
-                    Review Date
-                  </p>
-                  <p className="font-semibold text-slate-900 mt-1">
-                    {formatDate(ticket.reviewed_at)}
-                  </p>
-                </div>
-              </div>
-
-              <div className="mt-6 border-t pt-5">
-                <p className="text-sm text-slate-500 mb-2">
-                  Review Notes
-                </p>
-
-                <p className="text-slate-800 whitespace-pre-wrap">
-                  {ticket.review_notes || "No review notes provided."}
-                </p>
-              </div>
-            </>
-          ) : (
-            <>
-              <p className="text-slate-600 mb-5">
-                This ticket has not been reviewed by an admin or agent.
+          <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-4">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-sm font-semibold text-slate-800">
+                Resolution SLA
               </p>
-
-              {isStaff ? (
-                <form onSubmit={submitReview} className="space-y-5">
-                  <div>
-                    <label
-                      htmlFor="reviewCategory"
-                      className="block text-sm font-medium text-slate-700 mb-2"
-                    >
-                      Corrected Category
-                    </label>
-
-                    <select
-                      id="reviewCategory"
-                      value={reviewCategory}
-                      onChange={(e) =>
-                        setReviewCategory(e.target.value)
-                      }
-                      required
-                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                    >
-                      <option value="">Select corrected category</option>
-
-                      {CATEGORIES.map((item) => (
-                        <option key={item} value={item}>
-                          {item}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="reviewedIntent"
-                      className="block text-sm font-medium text-slate-700 mb-2"
-                    >
-                      Reviewed Intent
-                      <span className="ml-2 text-slate-400">
-                        (Optional)
-                      </span>
-                    </label>
-
-                    <input
-                      id="reviewedIntent"
-                      type="text"
-                      value={reviewedIntent}
-                      onChange={(e) =>
-                        setReviewedIntent(e.target.value)
-                      }
-                      placeholder="Example: get_refund"
-                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                    />
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="reviewNotes"
-                      className="block text-sm font-medium text-slate-700 mb-2"
-                    >
-                      Review Notes
-                      <span className="ml-2 text-slate-400">
-                        (Optional)
-                      </span>
-                    </label>
-
-                    <textarea
-                      id="reviewNotes"
-                      value={reviewNotes}
-                      onChange={(e) =>
-                        setReviewNotes(e.target.value)
-                      }
-                      rows={4}
-                      maxLength={2000}
-                      placeholder="Explain why the classification was corrected..."
-                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                    />
-                  </div>
-
-                  {reviewError && (
-                    <p className="rounded-lg bg-red-50 p-3 text-sm text-red-700">
-                      {reviewError}
-                    </p>
-                  )}
-
-                  {reviewSuccess && (
-                    <p className="rounded-lg bg-green-50 p-3 text-sm text-green-700">
-                      {reviewSuccess}
-                    </p>
-                  )}
-
-                  <button
-                    type="submit"
-                    disabled={reviewing}
-                    className="rounded-lg bg-blue-600 px-5 py-2.5 font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
+              {(() => {
+                const badge = getDeadlineBadge(
+                  ticket.resolution_due_at,
+                  ticket.resolved_at,
+                  ticket.status
+                );
+                return (
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${badge.style}`}
                   >
-                    {reviewing ? "Submitting Review..." : "Submit Review"}
-                  </button>
-                </form>
-              ) : (
-                <p className="rounded-lg bg-slate-50 p-4 text-sm text-slate-600">
-                  Only admin and agent users can submit a human review.
-                </p>
-              )}
-            </>
+                    {badge.label}
+                  </span>
+                );
+              })()}
+            </div>
+            <p className="mt-3 text-xs text-slate-600">
+              <span className="font-medium text-slate-500">Due:</span>{" "}
+              {formatDate(ticket.resolution_due_at)}
+            </p>
+            <p className="mt-1 text-xs text-slate-600">
+              <span className="font-medium text-slate-500">Resolved:</span>{" "}
+              {formatDate(ticket.resolved_at)}
+            </p>
+          </div>
+        </div>
+      </section>
+
+      {/* Relevant Policy Context (RAG) - Staff only */}
+      {isStaff && (
+        <section className="mb-6 rounded-2xl border border-slate-200/90 bg-white p-6 shadow-xs">
+          <div className="mb-4 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <BookOpenIcon className="h-4 w-4 text-indigo-600" />
+              <h2 className="text-base font-semibold text-slate-900">
+                Relevant Policy Context (RAG)
+              </h2>
+            </div>
+            <button
+              onClick={() => router.push("/knowledge-base")}
+              className="text-xs font-semibold text-indigo-600 hover:underline"
+            >
+              Manage Knowledge Base
+            </button>
+          </div>
+
+          {policyChunks.length === 0 ? (
+            <p className="rounded-xl bg-slate-50 p-4 text-xs text-slate-500">
+              No matching policy excerpts found yet. Upload company policies in
+              the Knowledge Base to surface grounded guidance here.
+            </p>
+          ) : (
+            <div className="space-y-3">
+              {policyChunks.map((chunk) => (
+                <div
+                  key={chunk.chunk_id}
+                  className="rounded-xl border border-slate-200 bg-slate-50/70 p-4"
+                >
+                  <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-indigo-700">
+                      {chunk.document_title}
+                      {chunk.category ? ` · ${chunk.category}` : ""}
+                    </span>
+                    <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-indigo-700">
+                      Match: {(chunk.score * 100).toFixed(1)}%
+                    </span>
+                  </div>
+                  <p className="whitespace-pre-wrap text-xs leading-relaxed text-slate-700">
+                    {chunk.content}
+                  </p>
+                </div>
+              ))}
+            </div>
           )}
         </section>
+      )}
 
-        {/* Ticket timestamps */}
-        <section className="bg-white rounded-xl shadow-sm p-6">
-          <h3 className="text-lg font-semibold text-slate-900 mb-4">
-            Activity Information
-          </h3>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-            <div>
-              <p className="text-sm text-slate-500">
-                Created At
-              </p>
-              <p className="text-slate-800 mt-1">
-                {formatDate(ticket.created_at)}
-              </p>
+      {/* AI Draft Response Assistant - Staff only */}
+      {isStaff && (
+        <section className="mb-6 rounded-2xl border border-slate-200/90 bg-white p-6 shadow-xs">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <SparklesIcon className="h-4 w-4 text-indigo-600" />
+              <h2 className="text-base font-semibold text-slate-900">
+                AI Draft Response Assistant
+              </h2>
             </div>
 
-            <div>
-              <p className="text-sm text-slate-500">
-                Last Updated
-              </p>
-              <p className="text-slate-800 mt-1">
-                {formatDate(ticket.updated_at)}
-              </p>
+            <div className="flex flex-wrap items-center gap-2">
+              {ticket.ai_draft_model && (
+                <span className="rounded-md bg-slate-100 px-2.5 py-1 font-mono text-[11px] text-slate-600">
+                  {ticket.ai_draft_model}
+                </span>
+              )}
+              {ticket.ai_draft_status && (
+                <span
+                  className={`rounded-full px-2.5 py-0.5 text-xs font-semibold capitalize ${
+                    ticket.ai_draft_status === "approved" ||
+                    ticket.ai_draft_status === "edited"
+                      ? "bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-600/20"
+                      : ticket.ai_draft_status === "rejected"
+                        ? "bg-rose-50 text-rose-700 ring-1 ring-inset ring-rose-600/20"
+                        : "bg-amber-50 text-amber-800 ring-1 ring-inset ring-amber-600/20"
+                  }`}
+                >
+                  {ticket.ai_draft_status}
+                </span>
+              )}
             </div>
           </div>
+
+          <div className="mb-4 flex flex-wrap gap-3">
+            <input
+              type="text"
+              value={extraInstructions}
+              onChange={(e) => setExtraInstructions(e.target.value)}
+              placeholder="Optional agent instructions (e.g., offer free replacement, keep concise)..."
+              maxLength={500}
+              className="flex-1 min-w-60 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs text-slate-900 outline-none focus:border-indigo-500"
+            />
+            <button
+              type="button"
+              onClick={() => void handleGenerateDraft()}
+              disabled={generatingDraft}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-700 disabled:opacity-60"
+            >
+              <SparklesIcon className="h-3.5 w-3.5" />
+              {generatingDraft
+                ? "Generating Draft..."
+                : ticket.ai_draft_response
+                  ? "Regenerate Draft"
+                  : "Generate AI Draft"}
+            </button>
+          </div>
+
+          {(draftText || ticket.ai_draft_response) && (
+            <div className="space-y-4">
+              <textarea
+                value={draftText}
+                onChange={(e) => setDraftText(e.target.value)}
+                rows={8}
+                placeholder="Generated reply will appear here..."
+                className="w-full rounded-xl border border-slate-300 bg-slate-50/50 p-4 text-sm leading-relaxed text-slate-800 outline-none focus:border-indigo-500 focus:bg-white focus:ring-3 focus:ring-indigo-100"
+              />
+
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <label className="text-xs font-medium text-slate-600">
+                    Update status on send:
+                  </label>
+                  <select
+                    value={draftNextStatus}
+                    onChange={(e) => setDraftNextStatus(e.target.value)}
+                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700"
+                  >
+                    <option value="in_progress">In Progress</option>
+                    <option value="resolved">Resolved</option>
+                    <option value="">Keep Current Status</option>
+                  </select>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    disabled={decidingDraft}
+                    onClick={() => void handleDraftDecision("reject")}
+                    className="rounded-xl border border-rose-200 px-4 py-2 text-xs font-semibold text-rose-600 transition hover:bg-rose-50 disabled:opacity-60"
+                  >
+                    Reject Draft
+                  </button>
+                  <button
+                    type="button"
+                    disabled={decidingDraft || !draftText.trim()}
+                    onClick={() => void handleDraftDecision("approve")}
+                    className="rounded-xl bg-emerald-600 px-5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-700 disabled:opacity-60"
+                  >
+                    {decidingDraft
+                      ? "Saving..."
+                      : draftText.trim() !==
+                          (ticket.ai_draft_response || "").trim()
+                        ? "Save Edited & Approve"
+                        : "Approve & Send"}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {draftError && (
+            <p className="mt-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs text-rose-700">
+              {draftError}
+            </p>
+          )}
+          {draftSuccess && (
+            <p className="mt-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs text-emerald-700">
+              {draftSuccess}
+            </p>
+          )}
         </section>
-      </div>
-    </main>
+      )}
+
+      {/* Final Published Agent Response */}
+      {ticket.final_response && (
+        <section className="mb-6 rounded-2xl border border-emerald-200 bg-emerald-50/40 p-6 shadow-xs">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-base font-semibold text-slate-900">
+              Support Response
+            </h2>
+            <span className="text-xs font-medium text-emerald-700">
+              Responded {formatDate(ticket.responded_at)}
+            </span>
+          </div>
+          <p className="whitespace-pre-wrap text-sm leading-7 text-slate-800">
+            {ticket.final_response}
+          </p>
+        </section>
+      )}
+
+      {/* Human Review */}
+      <section className="rounded-2xl border border-slate-200/90 bg-white p-6 shadow-xs">
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-base font-semibold text-slate-900">
+            Human Review
+          </h2>
+
+          <span
+            className={`rounded-full px-3 py-1 text-xs font-semibold ${
+              ticket.is_reviewed
+                ? "bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-600/20"
+                : "bg-amber-50 text-amber-800 ring-1 ring-inset ring-amber-600/20"
+            }`}
+          >
+            {ticket.is_reviewed ? "Review completed" : "Awaiting review"}
+          </span>
+        </div>
+
+        {ticket.is_reviewed ? (
+          <>
+            <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
+              <div>
+                <p className="text-xs font-medium text-slate-500">
+                  Verified Category
+                </p>
+                <p className="mt-1 text-sm font-semibold text-slate-900">
+                  {ticket.category || "Not available"}
+                </p>
+              </div>
+              <div>
+                <p className="text-xs font-medium text-slate-500">
+                  Reviewed Intent
+                </p>
+                <p className="mt-1 text-sm font-semibold capitalize text-slate-900">
+                  {formatLabel(ticket.reviewed_intent)}
+                </p>
+              </div>
+              <div>
+                <p className="text-xs font-medium text-slate-500">
+                  Reviewed By
+                </p>
+                <p className="mt-1 text-sm font-semibold text-slate-900">
+                  User #{ticket.reviewed_by_user_id ?? "N/A"}
+                </p>
+              </div>
+              <div>
+                <p className="text-xs font-medium text-slate-500">
+                  Review Date
+                </p>
+                <p className="mt-1 text-sm font-medium text-slate-800">
+                  {formatDate(ticket.reviewed_at)}
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-5 border-t border-slate-100 pt-5">
+              <p className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-slate-500">
+                Review Notes
+              </p>
+              <p className="whitespace-pre-wrap text-sm text-slate-800">
+                {ticket.review_notes || "No review notes provided."}
+              </p>
+            </div>
+          </>
+        ) : isStaff ? (
+          <form onSubmit={submitReview} className="space-y-4">
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              <div>
+                <label
+                  htmlFor="reviewCategory"
+                  className="mb-1.5 block text-sm font-medium text-slate-700"
+                >
+                  Verified Category
+                </label>
+                <select
+                  id="reviewCategory"
+                  value={reviewCategory}
+                  onChange={(e) => setReviewCategory(e.target.value)}
+                  required
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-indigo-500 focus:ring-3 focus:ring-indigo-100"
+                >
+                  <option value="">Select verified category</option>
+                  {CATEGORIES.map((item) => (
+                    <option key={item} value={item}>
+                      {item}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="reviewedIntent"
+                  className="mb-1.5 block text-sm font-medium text-slate-700"
+                >
+                  Reviewed Intent{" "}
+                  <span className="text-xs font-normal text-slate-400">
+                    (Optional)
+                  </span>
+                </label>
+                <input
+                  id="reviewedIntent"
+                  type="text"
+                  value={reviewedIntent}
+                  onChange={(e) => setReviewedIntent(e.target.value)}
+                  placeholder="e.g., get_refund"
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-indigo-500 focus:ring-3 focus:ring-indigo-100"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label
+                htmlFor="reviewNotes"
+                className="mb-1.5 block text-sm font-medium text-slate-700"
+              >
+                Review Notes{" "}
+                <span className="text-xs font-normal text-slate-400">
+                  (Optional)
+                </span>
+              </label>
+              <textarea
+                id="reviewNotes"
+                value={reviewNotes}
+                onChange={(e) => setReviewNotes(e.target.value)}
+                rows={3}
+                maxLength={2000}
+                placeholder="Explain why the classification was confirmed or corrected..."
+                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-indigo-500 focus:ring-3 focus:ring-indigo-100"
+              />
+            </div>
+
+            {reviewError && (
+              <p className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
+                {reviewError}
+              </p>
+            )}
+
+            {reviewSuccess && (
+              <p className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">
+                {reviewSuccess}
+              </p>
+            )}
+
+            <button
+              type="submit"
+              disabled={reviewing}
+              className="rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {reviewing ? "Submitting Review..." : "Submit Review"}
+            </button>
+          </form>
+        ) : (
+          <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-600">
+            This ticket is queued for verification by a support agent or
+            administrator.
+          </p>
+        )}
+      </section>
+    </AppShell>
   );
 }

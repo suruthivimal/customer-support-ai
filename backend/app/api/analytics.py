@@ -11,6 +11,7 @@ from app.models.ticket import (
 from app.models.user import User
 from app.core.dependencies import require_roles
 from app.schemas.analytics import TicketAnalyticsResponse
+from app.services.sla_engine import evaluate_ticket_sla
 
 
 router = APIRouter(
@@ -100,7 +101,18 @@ def get_ticket_analytics(
         else:
             sentiment_counts["unknown"] = count
 
-    # 6. Count tickets requiring human review
+    # 6. Evaluate SLA compliance across tickets
+    sla_tickets = db.scalars(select(Ticket)).all()
+    sla_counts = {
+        "on_track": 0,
+        "breached": 0,
+        "met": 0,
+    }
+    for ticket in sla_tickets:
+        sla_status = evaluate_ticket_sla(ticket)["overall"]
+        sla_counts[sla_status] = sla_counts.get(sla_status, 0) + 1
+
+    # 7. Count tickets requiring human review
     needs_review_count = db.scalar(
         select(func.count(Ticket.id))
         .where(
@@ -115,5 +127,6 @@ def get_ticket_analytics(
         "status_counts": status_counts,
         "priority_counts": priority_counts,
         "category_counts": category_counts,
-        "sentiment_counts": sentiment_counts
+        "sentiment_counts": sentiment_counts,
+        "sla_counts": sla_counts
     }

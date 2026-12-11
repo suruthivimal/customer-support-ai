@@ -28,14 +28,14 @@ Rather than building a collection of disconnected scripts or an ungrounded LLM w
 | 1 | **Authentication & RBAC** | User registration, OAuth2 password login, JWT tokens, and role-based access (`admin`, `agent`, `customer`) | Implemented |
 | 2 | **Ticket Management** | Create, search, filter, paginate, update status, and delete support tickets | Implemented |
 | 3 | **AI Classification** | Automatically predict ticket intent (27 intents) and category (11 categories) with decision-margin confidence | Implemented |
-| 4 | **Priority Prediction** | Identify urgent and high-risk issues (e.g., account compromise, duplicate charges) | Implemented (Rule-based engine) |
+| 4 | **Priority Prediction** | Identify urgent and high-risk issues using compiled regex rules + ML signals | Implemented |
 | 5 | **Human-in-the-Loop Review** | Flag low-confidence predictions (`needs_review`), review queue, and record agent corrections & notes | Implemented |
-| 6 | **Analytics** | Aggregate ticket volume, status/priority/category breakdowns, and pending review counts | Implemented |
-| 7 | **Sentiment Analysis** | Detect positive, neutral, and negative customer sentiment | Planned (Phase 4) |
-| 8 | **SLA Prediction** | Estimate the risk of missing target resolution deadlines | Planned (Phase 4) |
-| 9 | **Knowledge Base** | Upload, parse, chunk, and index company policy documents into vector storage | Planned (Phase 5) |
-| 10 | **RAG Assistant** | Retrieve relevant policy passages via semantic search (`pgvector`) | Planned (Phase 5) |
-| 11 | **LLM Response Generator** | Generate grounded draft responses for human agents to approve, edit, or reject | Planned (Phase 6) |
+| 6 | **Analytics** | Aggregate ticket volume, status, priority, category, sentiment, SLA status, and pending review counts | Implemented |
+| 7 | **Sentiment Analysis** | Detect positive, neutral, and negative customer sentiment | Implemented |
+| 8 | **SLA Prediction & Tracking** | Calculate priority-based first-response/resolution deadlines and evaluate SLA compliance | Implemented |
+| 9 | **Knowledge Base** | Upload, parse, chunk, and index company policy documents (`.txt`, `.md`, `.pdf`) | Implemented |
+| 10 | **RAG Assistant** | Retrieve relevant policy passages via `all-MiniLM-L6-v2` dense embeddings & cosine similarity | Implemented |
+| 11 | **LLM Response Generator** | Generate policy-grounded draft responses for human agents to approve, edit, or reject | Implemented |
 
 ---
 
@@ -156,12 +156,12 @@ flowchart LR
 | **1** | **FastAPI Fundamentals & Ticket CRUD** | FastAPI app setup, Pydantic schemas, core ticket endpoints | **Completed** |
 | **2** | **PostgreSQL, SQLAlchemy & Alembic** | Relational `customers` and `tickets` models, DB session, migrations | **Completed** |
 | **3** | **JWT Authentication & RBAC** | `users` table, Argon2 hashing, OAuth2 `/token`, `/register`, `/me`, `require_roles` | **Completed** |
-| **4** | **ML Models & Ticket Intelligence** | Dataset EDA, leak-free preprocessing, hierarchical intent/category classifier (`LinearSVC`), decision margin review flag, rule-based priority engine, human review workflow, ticket analytics *(Sentiment & SLA pending)* | **In Progress** |
-| **5** | **Document Processing & RAG** | `pgvector` extension, knowledge base upload API, text chunking, Sentence Transformer embeddings, semantic retrieval | Planned |
-| **6** | **LLM Response Generation** | Prompted grounded answer generator, agent approve/edit/reject flow, RAGAS evaluation | Planned |
-| **7** | **Background Jobs & Observability** | Redis + Celery workers for async ingestion/inference, MLflow tracking, Langfuse tracing | Planned |
-| **8** | **Complete Next.js Dashboard** | Login, analytics dashboard, ticket list/filters, ticket detail & human review UI *(Register, Create Ticket, KB & AI Reply UI pending)* | **In Progress** |
-| **9** | **Testing & Containerization** | Comprehensive `pytest` suite, `Dockerfile`s, `docker-compose.yml`, end-to-end verification | Planned |
+| **4** | **ML Models & Ticket Intelligence** | Hierarchical intent/category classifier (`LinearSVC`), TweetEval sentiment classifier, regex + ML priority engine, priority-based SLA tracking, human review workflow, and analytics | **Completed** |
+| **5** | **Document Processing & RAG** | Document & chunk models, word-boundary ingestion (`.txt`/`.md`/`.pdf`), `all-MiniLM-L6-v2` embeddings, semantic retrieval, KB seeder, and RAG benchmark (`100%` Hit@1) | **Completed** |
+| **6** | **LLM Response Generation** | Pluggable LLM (`Gemini`/`OpenAI`/`Groq`/`Ollama`) + grounded template fallback, agent approve/edit/reject workflow, and customer response view | **Completed** |
+| **7** | **Background Jobs & Observability** | Redis + Celery workers for async ingestion/inference, MLflow tracking, Langfuse tracing | Planned (Optional) |
+| **8** | **Complete Next.js Dashboard** | Split-panel login & register, analytics dashboard with progress bars, ticket queue & filters, new ticket UI, ticket detail + SLA + RAG + AI Draft Assistant, and Knowledge Base manager | **Completed** |
+| **9** | **Testing & Containerization** | Automated backend `unittest`/`pytest` suite (`12` tests — **Done**); `Dockerfile`s & `docker-compose.yml` with `pgvector` (**Planned**) | **In Progress** |
 
 ### Practical Engineering Notes
 * **Test continuously rather than waiting for Phase 9:** Add `pytest` coverage for Phases 1–4 before starting Phase 5 so API and RBAC contracts stay protected during RAG integration.

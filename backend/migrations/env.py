@@ -12,7 +12,7 @@ from dotenv import load_dotenv
 from app.database import Base
 
 # Import all models so Alembic can detect them
-from app.models import Customer, Ticket, User
+from app.models import Customer, Document, DocumentChunk, Ticket, User
 
 # Load environment variables
 load_dotenv()

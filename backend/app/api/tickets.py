@@ -24,8 +24,12 @@ from app.models.ticket import (
 from app.models.customer import Customer
 from app.models.user import User
 
+from app.schemas.knowledge_base import KnowledgeSearchResponse
 from app.schemas.ticket import (
     TicketCreate,
+    TicketDraftDecisionRequest,
+    TicketDraftGenerateRequest,
+    TicketDraftGenerateResponse,
     TicketUpdate,
     TicketResponse,
     TicketReviewRequest
@@ -36,11 +40,14 @@ from app.core.dependencies import (
     require_roles
 )
 
+from app.rag.generation import generate_ticket_reply
+from app.rag.retrieval import search_chunks
+
 from ml.src.predictor import predict_ticket
 from ml.src.sentiment_predictor import predict_sentiment
 
 from app.services.priority_engine import predict_priority
-from app.services.sla_engine import calculate_sla_deadlines
+from app.services.sla_engine import calculate_sla_deadlines, ensure_utc
 
 
 router = APIRouter()
@@ -329,6 +336,143 @@ def review_ticket(
     return ticket
 
 
+# Retrieve relevant knowledge base context for a ticket - Admin and Agent only
+@router.get("/{ticket_id}/context", response_model=KnowledgeSearchResponse)
+def get_ticket_context(
+    ticket_id: int,
+    current_user: Annotated[
+        User,
+        Depends(require_roles("admin", "agent"))
+    ],
+    top_k: int = Query(default=3, ge=1, le=10),
+    db: Session = Depends(get_db),
+):
+    ticket = db.get(Ticket, ticket_id)
+    if ticket is None:
+        raise HTTPException(status_code=404, detail="Ticket not found")
+
+    query = f"{ticket.title} {ticket.description}".strip()
+    results = search_chunks(
+        db,
+        query,
+        top_k=top_k,
+        category=ticket.category,
+    )
+    return KnowledgeSearchResponse(query=query, results=results)
+
+
+# Generate a policy-grounded AI draft response - Admin and Agent only
+@router.post(
+    "/{ticket_id}/draft-response",
+    response_model=TicketDraftGenerateResponse,
+)
+def generate_draft_response(
+    ticket_id: int,
+    current_user: Annotated[
+        User,
+        Depends(require_roles("admin", "agent"))
+    ],
+    payload: TicketDraftGenerateRequest | None = None,
+    db: Session = Depends(get_db),
+):
+    ticket = db.get(Ticket, ticket_id)
+    if ticket is None:
+        raise HTTPException(status_code=404, detail="Ticket not found")
+
+    req = payload or TicketDraftGenerateRequest()
+    query = f"{ticket.title} {ticket.description}".strip()
+    chunks = search_chunks(
+        db,
+        query,
+        top_k=req.top_k,
+        category=ticket.category,
+    )
+
+    generated = generate_ticket_reply(
+        ticket,
+        chunks,
+        extra_instructions=req.extra_instructions,
+    )
+
+    ticket.ai_draft_response = generated["draft"]
+    ticket.ai_draft_status = "pending"
+    ticket.ai_draft_model = generated["model"]
+    ticket.ai_draft_generated_at = datetime.now(timezone.utc)
+
+    db.commit()
+    db.refresh(ticket)
+
+    return TicketDraftGenerateResponse(ticket=ticket, sources=chunks)
+
+
+# Approve, edit, or reject an AI draft response - Admin and Agent only
+@router.post(
+    "/{ticket_id}/draft-response/decision",
+    response_model=TicketResponse,
+)
+def decide_draft_response(
+    ticket_id: int,
+    decision: TicketDraftDecisionRequest,
+    current_user: Annotated[
+        User,
+        Depends(require_roles("admin", "agent"))
+    ],
+    db: Session = Depends(get_db),
+):
+    ticket = db.get(Ticket, ticket_id)
+    if ticket is None:
+        raise HTTPException(status_code=404, detail="Ticket not found")
+
+    now = datetime.now(timezone.utc)
+
+    if decision.action == "reject":
+        if not ticket.ai_draft_response:
+            raise HTTPException(
+                status_code=400,
+                detail="No AI draft response exists to reject.",
+            )
+        ticket.ai_draft_status = "rejected"
+        db.commit()
+        db.refresh(ticket)
+        return ticket
+
+    if decision.action == "approve":
+        if not ticket.ai_draft_response:
+            raise HTTPException(
+                status_code=400,
+                detail="Generate an AI draft response before approving.",
+            )
+        ticket.final_response = ticket.ai_draft_response
+        ticket.ai_draft_status = "approved"
+
+    elif decision.action == "edit":
+        edited = (decision.edited_response or "").strip()
+        if not edited:
+            raise HTTPException(
+                status_code=400,
+                detail="edited_response is required when action is 'edit'.",
+            )
+        ticket.final_response = edited
+        ticket.ai_draft_status = "edited"
+
+    ticket.responded_by_user_id = current_user.id
+    ticket.responded_at = now
+
+    if ticket.first_responded_at is None:
+        ticket.first_responded_at = now
+
+    if decision.new_status is not None:
+        ticket.status = decision.new_status
+        if decision.new_status == TicketStatus.RESOLVED and ticket.resolved_at is None:
+            ticket.resolved_at = now
+    elif ticket.status == TicketStatus.OPEN:
+        ticket.status = TicketStatus.IN_PROGRESS
+
+    db.commit()
+    db.refresh(ticket)
+    return ticket
+
+
 # Retrieve one ticket
 @router.get("/{ticket_id}", response_model=TicketResponse)
 def get_ticket(
@@ -385,22 +529,33 @@ def update_ticket(
         exclude_none=True
     )
 
-    # Capture the requested status before applying updates
+    # Capture the requested status and priority before applying updates
+    now = datetime.now(timezone.utc)
     new_status = update_data.get("status")
+    new_priority = update_data.get("priority")
 
-    # Record the first response timestamp
+    # Record the first response timestamp (covers direct OPEN -> RESOLVED transitions too)
     if (
-        new_status == TicketStatus.IN_PROGRESS
+        new_status in (TicketStatus.IN_PROGRESS, TicketStatus.RESOLVED)
         and ticket.first_responded_at is None
     ):
-        ticket.first_responded_at = datetime.now(timezone.utc)
+        ticket.first_responded_at = now
 
     # Record the first resolution timestamp
     if (
         new_status == TicketStatus.RESOLVED
         and ticket.resolved_at is None
     ):
-        ticket.resolved_at = datetime.now(timezone.utc)
+        ticket.resolved_at = now
+
+    # Recalculate SLA deadlines if priority changes
+    if new_priority is not None and new_priority != ticket.priority:
+        deadlines = calculate_sla_deadlines(
+            priority=new_priority,
+            created_at=ensure_utc(ticket.created_at),
+        )
+        ticket.first_response_due_at = deadlines["first_response_due_at"]
+        ticket.resolution_due_at = deadlines["resolution_due_at"]
 
     # Apply all requested ticket updates
     for key, value in update_data.items():
